@@ -41,6 +41,31 @@ CREATE TABLE IF NOT EXISTS inscricoes (
   criado_em TIMESTAMPTZ NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS pagamentos (
+  id VARCHAR(36) PRIMARY KEY,
+  inscricao_id VARCHAR(36) NOT NULL REFERENCES inscricoes(id) ON DELETE CASCADE,
+  valor_centavos BIGINT NOT NULL CHECK (valor_centavos > 0),
+  moeda CHAR(3) NOT NULL,
+  estado VARCHAR(20) NOT NULL CHECK (
+    estado IN ('PENDENTE', 'APROVADO', 'RECUSADO', 'CANCELADO', 'ESTORNADO')
+  ),
+  provedor VARCHAR(100),
+  provedor_pagamento_id VARCHAR(255),
+  chave_idempotencia VARCHAR(255) NOT NULL UNIQUE,
+  url_pagamento TEXT,
+  criado_em TIMESTAMPTZ NOT NULL,
+  atualizado_em TIMESTAMPTZ NOT NULL,
+  pago_em TIMESTAMPTZ,
+  CONSTRAINT uq_pagamentos_provedor_referencia
+    UNIQUE (provedor, provedor_pagamento_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_inscricoes_ativas_lote
+  ON inscricoes (lote_id, estado, expira_em);
+
+CREATE INDEX IF NOT EXISTS idx_inscricoes_ativas_cpf
+  ON inscricoes (evento_id, usuario_id, estado, expira_em);
+
 CREATE TABLE IF NOT EXISTS fila_espera (
   id VARCHAR(36) PRIMARY KEY,
   usuario_id VARCHAR(36) NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
@@ -48,9 +73,15 @@ CREATE TABLE IF NOT EXISTS fila_espera (
   lote_id VARCHAR(36) NOT NULL REFERENCES lotes(id) ON DELETE CASCADE,
   estado VARCHAR(50) NOT NULL,
   criado_em TIMESTAMPTZ NOT NULL
+  ,CONSTRAINT uq_fila_espera_usuario_lote UNIQUE (usuario_id, lote_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_lotes_evento ON lotes (evento_id);
 CREATE INDEX IF NOT EXISTS idx_inscricoes_lote ON inscricoes (lote_id);
 CREATE INDEX IF NOT EXISTS idx_inscricoes_usuario ON inscricoes (usuario_id);
 CREATE INDEX IF NOT EXISTS idx_fila_espera_lote ON fila_espera (lote_id, criado_em);
+CREATE INDEX IF NOT EXISTS idx_pagamentos_inscricao_estado
+  ON pagamentos (inscricao_id, estado);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_pagamentos_inscricao_pendente
+  ON pagamentos (inscricao_id)
+  WHERE estado = 'PENDENTE';

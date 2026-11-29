@@ -1,0 +1,60 @@
+import { EstadoInscricao } from "../../../dominio/entidades/Inscricao";
+import { InscricaoInvalidaError } from "../../../dominio/erros/InscricaoInvalidaError";
+import { InscricaoNaoEncontradaError } from "../../erros/InscricaoNaoEncontradaError";
+import { CriarPagamento } from "./CriarPagamento";
+import { ConfirmarInscricao } from "./ConfirmarInscricao";
+import { InscricaoRepositorio } from "../../../dominio/repositorios/InscricaoRepositorio";
+import { LoteRepositorio } from "../../../dominio/repositorios/LoteRepositorio";
+import {
+  IniciarPagamentoReservaInputDTO,
+  IniciarPagamentoReservaOutputDTO,
+} from "../../dto/inscricao/IniciarPagamentoReservaDTO";
+import { PagamentoReserva } from "../../portas/PagamentoReserva";
+
+export class IniciarPagamentoReserva implements PagamentoReserva {
+  constructor(
+    private readonly inscricaoRepositorio: InscricaoRepositorio,
+    private readonly loteRepositorio: LoteRepositorio,
+    private readonly criarPagamento: CriarPagamento,
+    private readonly confirmarInscricao: ConfirmarInscricao,
+  ) {}
+
+  public async execute(
+    input: IniciarPagamentoReservaInputDTO,
+  ): Promise<IniciarPagamentoReservaOutputDTO> {
+    if (typeof input.inscricao_id !== "string" || !input.inscricao_id.trim()) {
+      throw new Error("ID da inscrição é obrigatório");
+    }
+
+    const inscricaoId = input.inscricao_id.trim();
+    const inscricao = await this.inscricaoRepositorio.buscarPorId(inscricaoId);
+    if (!inscricao) {
+      throw new InscricaoNaoEncontradaError(inscricaoId);
+    }
+
+    const lote = await this.loteRepositorio.buscarPorId(inscricao.lote_id);
+    if (!lote) {
+      throw new Error(`Lote com ID ${inscricao.lote_id} não encontrado`);
+    }
+
+    if (lote.preco === 0) {
+      if (inscricao.estado === EstadoInscricao.PENDENTE) {
+        await this.confirmarInscricao.execute({ id: inscricaoId });
+        return { inscricao_estado: EstadoInscricao.CONFIRMADA, pagamento: null };
+      }
+      if (inscricao.estado === EstadoInscricao.CONFIRMADA) {
+        return { inscricao_estado: inscricao.estado, pagamento: null };
+      }
+
+      throw new InscricaoInvalidaError(
+        "Inscrição gratuita não pode ser confirmada no estado atual",
+      );
+    }
+
+    const pagamento = await this.criarPagamento.execute({
+      inscricao_id: inscricaoId,
+      chave_idempotencia: `reserva-${inscricaoId}`,
+    });
+    return { inscricao_estado: inscricao.estado, pagamento };
+  }
+}

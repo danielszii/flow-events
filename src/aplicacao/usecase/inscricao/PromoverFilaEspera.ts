@@ -4,6 +4,7 @@ import { FilaEsperaRepositorio } from "../../../dominio/repositorios/FilaEsperaR
 import { InscricaoRepositorio } from "../../../dominio/repositorios/InscricaoRepositorio";
 import { LoteRepositorio } from "../../../dominio/repositorios/LoteRepositorio";
 import { UsuarioRepositorio } from "../../../dominio/repositorios/UsuarioRepositorio";
+import { PagamentoReserva } from "../../portas/PagamentoReserva";
 
 export type PromoverFilaEsperaInputDTO = {
   lote_id: string;
@@ -20,6 +21,7 @@ export class PromoverFilaEspera implements PromotorFilaEspera {
     private readonly loteRepositorio: LoteRepositorio,
     private readonly usuarioRepositorio: UsuarioRepositorio,
     private readonly eventoRepositorio: EventoRepositorio,
+    private readonly pagamentoReserva: PagamentoReserva,
     private readonly obterAgora: () => Date = () => new Date(),
   ) {}
 
@@ -75,10 +77,21 @@ export class PromoverFilaEspera implements PromotorFilaEspera {
         continue;
       }
 
-      const inscricaoPromovida = Inscricao.create(usuario.id, evento.id, lote.id, agora);
-      await this.inscricaoRepositorio.salvar(inscricaoPromovida);
-      await this.filaEsperaRepositorio.remover(entrada.id);
-      return inscricaoPromovida;
+      const inscricaoPromovida = await this.filaEsperaRepositorio.promoverAtomica({
+        entrada_id: entrada.id,
+        usuario_id: usuario.id,
+        evento_id: evento.id,
+        lote_id: lote.id,
+        cpf: usuario.cpf,
+        quantidade_total: lote.quantidade_total,
+        limite_ingressos_cpf: evento.limite_ingressos_cpf,
+        reservado_em: agora,
+      });
+      if (inscricaoPromovida) {
+        await this.pagamentoReserva.execute({ inscricao_id: inscricaoPromovida.id });
+        return await this.inscricaoRepositorio.buscarPorId(inscricaoPromovida.id)
+          ?? inscricaoPromovida;
+      }
     }
 
     return null;

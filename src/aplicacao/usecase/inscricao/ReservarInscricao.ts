@@ -1,9 +1,7 @@
 import { EstadoEvento } from "../../../dominio/entidades/Evento";
-import { Inscricao } from "../../../dominio/entidades/Inscricao";
 import { EventoRepositorio } from "../../../dominio/repositorios/EventoRepositorio";
 import { InscricaoRepositorio } from "../../../dominio/repositorios/InscricaoRepositorio";
 import { PromotorFilaEspera } from "./PromoverFilaEspera";
-import { FilaEspera } from "../../../dominio/entidades/FilaEspera";
 import { FilaEsperaRepositorio } from "../../../dominio/repositorios/FilaEsperaRepositorio";
 import { LoteRepositorio } from "../../../dominio/repositorios/LoteRepositorio";
 import { UsuarioRepositorio } from "../../../dominio/repositorios/UsuarioRepositorio";
@@ -117,48 +115,42 @@ export class ReservarInscricao implements UseCase<ReservarInscricaoInputDTO, Res
       }
     }
 
-    if (vagasOcupadas >= lote.quantidade_total) {
-      const entradaExistente = await this.filaEsperaRepositorio.buscarPorUsuarioELote(
-        usuario.id,
-        lote.id,
-      );
-      if (entradaExistente) {
-        throw new ReservaInscricaoError(
-          "JA_NA_FILA",
-          "Usuário já está na fila de espera deste lote",
-        );
-      }
+    const resultado = await this.filaEsperaRepositorio.reservarAtomica({
+      usuario_id: usuario.id,
+      evento_id: evento.id,
+      lote_id: lote.id,
+      cpf: usuario.cpf,
+      quantidade_total: lote.quantidade_total,
+      limite_ingressos_cpf: evento.limite_ingressos_cpf,
+      reservado_em: agora,
+    });
 
-      const entrada = FilaEspera.create(usuario.id, evento.id, lote.id, agora);
-      await this.filaEsperaRepositorio.salvar(entrada);
-
-      return {
-        tipo: "FILA_ESPERA",
-        id: entrada.id,
-        estado: "AGUARDANDO",
-        criado_em: entrada.criado_em,
-      };
-    }
-
-    const entradaExistente = await this.filaEsperaRepositorio.buscarPorUsuarioELote(
-      usuario.id,
-      lote.id,
-    );
-    if (entradaExistente) {
+    if (resultado.tipo === "JA_NA_FILA") {
       throw new ReservaInscricaoError(
         "JA_NA_FILA",
         "Usuário já está na fila de espera deste lote",
       );
     }
-
-    const inscricao = Inscricao.create(usuario.id, evento.id, lote.id, agora);
-    await this.inscricaoRepositorio.salvar(inscricao);
+    if (resultado.tipo === "LIMITE_CPF_EXCEDIDO") {
+      throw new ReservaInscricaoError(
+        "LIMITE_CPF_EXCEDIDO",
+        "O limite de ingressos por CPF para este evento foi atingido",
+      );
+    }
+    if (resultado.tipo === "FILA_ESPERA") {
+      return {
+        tipo: "FILA_ESPERA",
+        id: resultado.entrada.id,
+        estado: "AGUARDANDO",
+        criado_em: resultado.entrada.criado_em,
+      };
+    }
 
     return {
       tipo: "RESERVA",
-      id: inscricao.id,
-      estado: inscricao.estado,
-      expira_em: inscricao.expira_em,
+      id: resultado.inscricao.id,
+      estado: resultado.inscricao.estado,
+      expira_em: resultado.inscricao.expira_em,
     };
   }
 

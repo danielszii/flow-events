@@ -5,6 +5,10 @@ import { ReservarInscricao } from "../src/aplicacao/usecase/inscricao/ReservarIn
 import { CancelarInscricao } from "../src/aplicacao/usecase/inscricao/CancelarInscricao";
 import { ExpirarInscricoesPendentes } from "../src/aplicacao/usecase/inscricao/ExpirarInscricoesPendentes";
 import { PromoverFilaEspera } from "../src/aplicacao/usecase/inscricao/PromoverFilaEspera";
+import { ConfirmarInscricao } from "../src/aplicacao/usecase/inscricao/ConfirmarInscricao";
+import { CriarPagamento } from "../src/aplicacao/usecase/inscricao/CriarPagamento";
+import { IniciarPagamentoReserva } from "../src/aplicacao/usecase/inscricao/IniciarPagamentoReserva";
+import { GatewayPagamento } from "../src/aplicacao/portas/GatewayPagamento";
 import { ReservaInscricaoError } from "../src/aplicacao/erros/ReservaInscricaoError";
 import { EstadoEvento, Evento } from "../src/dominio/entidades/Evento";
 import { Inscricao } from "../src/dominio/entidades/Inscricao";
@@ -17,12 +21,13 @@ import { FilaEsperaRepositorio } from "../src/dominio/repositorios/FilaEsperaRep
 import { FilaEsperaRepositorioMemoria } from "../src/infra/bd/memoria/FilaEsperaRepositorioMemoria";
 import { LoteRepositorio } from "../src/dominio/repositorios/LoteRepositorio";
 import { UsuarioRepositorio } from "../src/dominio/repositorios/UsuarioRepositorio";
+import { PagamentoRepositorioMemoria } from "../src/infra/bd/memoria/PagamentoRepositorioMemoria";
 import { InscricaoControle } from "../src/infra/web/express/controle/InscricaoControle";
 import { createInscricaoRoutes } from "../src/infra/web/express/routes/InscricaoRoutes";
 
 const agora = new Date("2030-01-15T12:00:00.000Z");
 
-function criarContexto() {
+function criarContexto(precoLote = 50, falharGateway = false) {
   const usuario = Usuario.create("12345678901", "Ana", "ana@example.com");
   const evento = Evento.create(
     "Evento",
@@ -35,7 +40,7 @@ function criarContexto() {
   const lote = Lote.create(
     evento.id,
     "Lote 1",
-    50,
+    precoLote,
     2,
     "2030-01-01T00:00:00.000Z",
     "2030-02-01T00:00:00.000Z",
@@ -102,13 +107,117 @@ function criarContexto() {
       if (index < 0) throw new Error(`Entrada de fila ${id} não encontrada`);
       entradasFila.splice(index, 1);
     },
+    reservarAtomica: async (input) => {
+      const existente = entradasFila.find((entrada) => (
+        entrada.usuario_id === input.usuario_id && entrada.lote_id === input.lote_id
+      ));
+      if (existente) {
+        return { tipo: "JA_NA_FILA" };
+      }
+
+      const ocupadas = inscricoes.filter((inscricao) => (
+        inscricao.lote_id === input.lote_id
+        && inscricao.ocupaVagaEm(input.reservado_em)
+      )).length;
+      const usuarioIdsDoCpf = [...usuarios.values()]
+        .filter((value) => value.cpf === input.cpf)
+        .map((value) => value.id);
+      const cpfAtivo = inscricoes.filter((inscricao) => (
+        inscricao.evento_id === input.evento_id
+        && usuarioIdsDoCpf.includes(inscricao.usuario_id)
+        && inscricao.ocupaVagaEm(input.reservado_em)
+      )).length;
+
+      if (cpfAtivo >= input.limite_ingressos_cpf) {
+        return { tipo: "LIMITE_CPF_EXCEDIDO" };
+      }
+      if (ocupadas >= input.quantidade_total) {
+        const entrada = FilaEspera.create(
+          input.usuario_id,
+          input.evento_id,
+          input.lote_id,
+          input.reservado_em,
+        );
+        entradasFila.push(entrada);
+        return { tipo: "FILA_ESPERA", entrada };
+      }
+
+      const inscricao = Inscricao.create(
+        input.usuario_id,
+        input.evento_id,
+        input.lote_id,
+        input.reservado_em,
+      );
+      inscricoes.push(inscricao);
+      return { tipo: "RESERVA", inscricao };
+    },
+    promoverAtomica: async (input) => {
+      const index = entradasFila.findIndex((entrada) => entrada.id === input.entrada_id);
+      if (index < 0) return null;
+
+      const ocupadas = inscricoes.filter((inscricao) => (
+        inscricao.lote_id === input.lote_id
+        && inscricao.ocupaVagaEm(input.reservado_em)
+      )).length;
+      if (ocupadas >= input.quantidade_total) return null;
+
+      const usuarioIdsDoCpf = [...usuarios.values()]
+        .filter((value) => value.cpf === input.cpf)
+        .map((value) => value.id);
+      const cpfAtivo = inscricoes.filter((inscricao) => (
+        inscricao.evento_id === input.evento_id
+        && usuarioIdsDoCpf.includes(inscricao.usuario_id)
+        && inscricao.ocupaVagaEm(input.reservado_em)
+      )).length;
+      if (cpfAtivo >= input.limite_ingressos_cpf) return null;
+
+      const inscricao = Inscricao.create(
+        input.usuario_id,
+        input.evento_id,
+        input.lote_id,
+        input.reservado_em,
+      );
+      inscricoes.push(inscricao);
+      entradasFila.splice(index, 1);
+      return inscricao;
+    },
   };
+  const pagamentoRepositorio = new PagamentoRepositorioMemoria(inscricaoRepositorio);
+  let cobrancasCriadas = 0;
+  const gateway: GatewayPagamento = {
+    criarCobranca: async () => {
+      cobrancasCriadas += 1;
+      if (falharGateway) {
+        throw new Error("Gateway indisponível");
+      }
+      return {
+        provedor: "simulado",
+        referencia_provedor: `sim-${cobrancasCriadas}`,
+        url_pagamento: null,
+      };
+    },
+  };
+  const criarPagamento = new CriarPagamento(
+    inscricaoRepositorio,
+    loteRepositorio,
+    pagamentoRepositorio,
+    gateway,
+    () => agora,
+  );
+  const confirmarInscricao = new ConfirmarInscricao(inscricaoRepositorio, () => agora);
+  const pagamentoReserva = new IniciarPagamentoReserva(
+    inscricaoRepositorio,
+    loteRepositorio,
+    criarPagamento,
+    confirmarInscricao,
+  );
   const promotorFilaEspera = new PromoverFilaEspera(
     inscricaoRepositorio,
     filaEsperaRepositorio,
     loteRepositorio,
     usuarioRepositorio,
     eventoRepositorio,
+    pagamentoReserva,
     () => agora,
   );
 
@@ -122,6 +231,9 @@ function criarContexto() {
     inscricoes,
     entradasFila,
     inscricaoRepositorio,
+    pagamentoRepositorio,
+    pagamentoReserva,
+    getCobrancasCriadas: () => cobrancasCriadas,
     promotorFilaEspera,
     useCase: new ReservarInscricao(
       usuarioRepositorio,
@@ -252,6 +364,16 @@ test("rejeita lote fora do período de vendas", async () => {
       listarPorLoteEmOrdemDeEntrada: async () => [],
       salvar: async () => {},
       remover: async () => {},
+      reservarAtomica: async (input) => ({
+        tipo: "FILA_ESPERA",
+        entrada: FilaEspera.create(
+          input.usuario_id,
+          input.evento_id,
+          input.lote_id,
+          input.reservado_em,
+        ),
+      }),
+      promoverAtomica: async () => null,
     },
     { execute: async () => null },
     () => agora,
@@ -329,6 +451,8 @@ test("promove a primeira pessoa da fila após cancelamento e cria uma reserva", 
   assert.equal(promovida?.usuario_id, usuarioFila.id);
   assert.equal(promovida?.estado, "PENDENTE");
   assert.equal(promovida?.expira_em, "2030-01-15T12:10:00.000Z");
+  assert.ok(await contexto.pagamentoRepositorio
+    .buscarPorChaveIdempotencia(`reserva-${inscricaoPromovidaId}`));
 });
 
 test("nova reserva não ultrapassa quem já está na fila", async () => {
@@ -505,6 +629,7 @@ test("HTTP cria reserva pendente e informa sua expiração", async (t) => {
   app.use(createInscricaoRoutes(new InscricaoControle(
     contexto.useCase,
     new CancelarInscricao(contexto.inscricaoRepositorio, contexto.promotorFilaEspera),
+    contexto.pagamentoReserva,
   )));
 
   const server = app.listen(0);
@@ -531,7 +656,11 @@ test("HTTP cria reserva pendente e informa sua expiração", async (t) => {
   assert.equal(response.status, 201);
   assert.equal(body.data.estado, "PENDENTE");
   assert.equal(body.data.expira_em, "2030-01-15T12:10:00.000Z");
+  assert.ok(body.data.pagamento_id);
+  assert.equal(body.data.pagamento.valor_centavos, 5000);
+  assert.equal(body.data.pagamento.expira_em, body.data.expira_em);
   assert.equal(contexto.inscricoes.length, 1);
+  assert.equal(contexto.getCobrancasCriadas(), 1);
 });
 
 test("HTTP retorna 400 para payload de reserva inválido", async (t) => {
@@ -541,6 +670,7 @@ test("HTTP retorna 400 para payload de reserva inválido", async (t) => {
   app.use(createInscricaoRoutes(new InscricaoControle(
     contexto.useCase,
     new CancelarInscricao(contexto.inscricaoRepositorio, contexto.promotorFilaEspera),
+    contexto.pagamentoReserva,
   )));
 
   const server = app.listen(0);
@@ -577,6 +707,7 @@ test("HTTP adiciona à fila quando o lote está esgotado", async (t) => {
   app.use(createInscricaoRoutes(new InscricaoControle(
     contexto.useCase,
     new CancelarInscricao(contexto.inscricaoRepositorio, contexto.promotorFilaEspera),
+    contexto.pagamentoReserva,
   )));
 
   const server = app.listen(0);
@@ -603,7 +734,10 @@ test("HTTP adiciona à fila quando o lote está esgotado", async (t) => {
   assert.equal(response.status, 201);
   assert.equal(body.data.tipo, "FILA_ESPERA");
   assert.equal(body.data.estado, "AGUARDANDO");
+  assert.equal(body.data.pagamento_id, null);
+  assert.equal(body.data.pagamento, null);
   assert.equal(contexto.entradasFila.length, 1);
+  assert.equal(contexto.getCobrancasCriadas(), 0);
 });
 
 test("HTTP cancela inscrição e libera a vaga", async (t) => {
@@ -618,6 +752,7 @@ test("HTTP cancela inscrição e libera a vaga", async (t) => {
   app.use(createInscricaoRoutes(new InscricaoControle(
     contexto.useCase,
     new CancelarInscricao(contexto.inscricaoRepositorio, contexto.promotorFilaEspera),
+    contexto.pagamentoReserva,
   )));
 
   const server = app.listen(0);
@@ -641,4 +776,82 @@ test("HTTP cancela inscrição e libera a vaga", async (t) => {
   assert.equal(body.data.estado, "CANCELADA");
   const inscricao = await contexto.inscricaoRepositorio.buscarPorId(reserva.id);
   assert.equal(inscricao?.ocupaVagaEm(agora), false);
+});
+
+test("HTTP confirma uma reserva gratuita sem criar cobrança", async (t) => {
+  const contexto = criarContexto(0);
+  const app = express();
+  app.use(express.json());
+  app.use(createInscricaoRoutes(new InscricaoControle(
+    contexto.useCase,
+    new CancelarInscricao(contexto.inscricaoRepositorio, contexto.promotorFilaEspera),
+    contexto.pagamentoReserva,
+  )));
+
+  const server = app.listen(0);
+  t.after(() => new Promise<void>((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  }));
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    throw new Error("Servidor de teste não abriu uma porta TCP");
+  }
+
+  const response = await fetch(
+    `http://127.0.0.1:${address.port}/eventos/${contexto.evento.id}/lotes/${contexto.lote.id}/inscricoes`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ usuario_id: contexto.usuario.id }),
+    },
+  );
+  const body = await response.json();
+
+  assert.equal(response.status, 201);
+  assert.equal(body.data.estado, "CONFIRMADA");
+  assert.equal(body.data.pagamento_id, null);
+  assert.equal(body.data.pagamento, null);
+  assert.equal(contexto.getCobrancasCriadas(), 0);
+});
+
+test("falha do gateway deixa a reserva pendente até a expiração", async (t) => {
+  const contexto = criarContexto(50, true);
+  const app = express();
+  app.use(express.json());
+  app.use(createInscricaoRoutes(new InscricaoControle(
+    contexto.useCase,
+    new CancelarInscricao(contexto.inscricaoRepositorio, contexto.promotorFilaEspera),
+    contexto.pagamentoReserva,
+  )));
+
+  const server = app.listen(0);
+  t.after(() => new Promise<void>((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  }));
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    throw new Error("Servidor de teste não abriu uma porta TCP");
+  }
+
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  try {
+    const response = await fetch(
+      `http://127.0.0.1:${address.port}/eventos/${contexto.evento.id}/lotes/${contexto.lote.id}/inscricoes`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ usuario_id: contexto.usuario.id }),
+      },
+    );
+    assert.equal(response.status, 500);
+  } finally {
+    console.error = originalConsoleError;
+  }
+
+  assert.equal(contexto.inscricoes.length, 1);
+  assert.equal(contexto.inscricoes[0].estado, "PENDENTE");
+  assert.equal(contexto.getCobrancasCriadas(), 1);
 });

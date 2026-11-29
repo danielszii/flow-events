@@ -5,6 +5,8 @@ import { ReservaInscricaoError } from "../../../../aplicacao/erros/ReservaInscri
 import { CancelarInscricao } from "../../../../aplicacao/usecase/inscricao/CancelarInscricao";
 import { InscricaoNaoEncontradaError } from "../../../../aplicacao/erros/InscricaoNaoEncontradaError";
 import { InscricaoInvalidaError } from "../../../../dominio/erros/InscricaoInvalidaError";
+import { PagamentoReserva } from "../../../../aplicacao/portas/PagamentoReserva";
+import { CriarPagamentoError } from "../../../../aplicacao/erros/CriarPagamentoError";
 
 const reservarInscricaoSchema = z.object({
   usuario_id: z.string().trim().min(1),
@@ -20,6 +22,7 @@ export class InscricaoControle {
   constructor(
     private readonly reservarInscricao: ReservarInscricao,
     private readonly cancelarInscricao: CancelarInscricao,
+    private readonly pagamentoReserva: PagamentoReserva,
   ) {}
 
   public async reservar(req: Request, res: Response): Promise<void> {
@@ -39,23 +42,44 @@ export class InscricaoControle {
     }
 
     try {
-      const inscricao = await this.reservarInscricao.execute({
+      const reserva = await this.reservarInscricao.execute({
         usuario_id: parsedBody.data.usuario_id,
         evento_id: eventoId,
         lote_id: loteId,
       });
 
-      const aguardandoFila = inscricao.tipo === "FILA_ESPERA";
+      const aguardandoFila = reserva.tipo === "FILA_ESPERA";
+      const pagamento = aguardandoFila
+        ? null
+        : await this.pagamentoReserva.execute({ inscricao_id: reserva.id });
+      const inscricao = {
+        ...reserva,
+        estado: pagamento?.inscricao_estado ?? reserva.estado,
+        pagamento_id: pagamento?.pagamento?.id ?? null,
+        pagamento: pagamento?.pagamento ?? null,
+      };
       res.status(201).json({
         data: inscricao,
         message: aguardandoFila
           ? "Entrada adicionada à fila de espera."
-          : "Reserva criada com sucesso!",
+          : pagamento?.pagamento
+            ? "Reserva criada e pagamento iniciado com sucesso!"
+            : pagamento?.inscricao_estado === "CONFIRMADA"
+              ? "Inscrição gratuita confirmada com sucesso!"
+              : "Reserva criada com sucesso!",
       });
     } catch (error) {
       if (error instanceof ReservaInscricaoError) {
         const status = errosNaoEncontrados.has(error.codigo) ? 404 : 409;
         res.status(status).json({ error: error.message, code: error.codigo });
+        return;
+      }
+      if (error instanceof CriarPagamentoError) {
+        res.status(409).json({ error: error.message, code: error.codigo });
+        return;
+      }
+      if (error instanceof InscricaoNaoEncontradaError || error instanceof InscricaoInvalidaError) {
+        res.status(409).json({ error: error.message });
         return;
       }
 
