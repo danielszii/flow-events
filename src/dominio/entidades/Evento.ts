@@ -1,4 +1,5 @@
 import { EventoEstadoInvalidoError } from "../erros/EventoEstadoInvalidoError";
+import { EventoInvalidoError } from "../erros/EventoInvalidoError";
 
 export enum EstadoEvento {
   RASCUNHO = 'RASCUNHO',
@@ -32,19 +33,17 @@ export class Evento {
     limite_ingressos_cpf: number,
   ): Evento {
 
-    if (!titulo || !titulo.trim()) {
-      throw new Error('Título é obrigatório');
-    }
-    if (!data_hora_inicio || !data_hora_fim) {
-      throw new Error('Data de início e fim são obrigatórias');
-    }
+    Evento.validarTitulo(titulo);
+    Evento.validarDescricao(descricao);
+    const [inicio, fim] = Evento.normalizarDatas(data_hora_inicio, data_hora_fim);
+    Evento.validarLimite(limite_ingressos_cpf);
 
     return new Evento({
       id: crypto.randomUUID().toString(),
       titulo,
       descricao,
-      data_hora_inicio,
-      data_hora_fim,
+      data_hora_inicio: inicio,
+      data_hora_fim: fim,
       limite_ingressos_cpf,
       estado: EstadoEvento.RASCUNHO,
       criado_em: new Date().toISOString(),
@@ -106,22 +105,63 @@ export class Evento {
   }
 
   public alterarTitulo(novoTitulo: string): void {
-    if (!novoTitulo.trim()) throw new Error('Título inválido');
+    Evento.validarTitulo(novoTitulo);
     this.props.titulo = novoTitulo;
   }
 
   public alterarDescricao(novaDescricao: string): void {
+    Evento.validarDescricao(novaDescricao);
     this.props.descricao = novaDescricao;
   }
 
   public alterarDatas(dataInicio: string, dataFim: string): void {
-    if (!dataInicio || !dataFim) throw new Error('Datas inválidas');
-    this.props.data_hora_inicio = dataInicio;
-    this.props.data_hora_fim = dataFim;
+    const [inicio, fim] = Evento.normalizarDatas(dataInicio, dataFim);
+    this.props.data_hora_inicio = inicio;
+    this.props.data_hora_fim = fim;
   }
 
   public alterarLimiteIngressos(limite: number): void {
-    if (limite < 0) throw new Error('Limite de ingressos inválido');
+    Evento.validarLimite(limite);
     this.props.limite_ingressos_cpf = limite;
+  }
+
+  private static validarTitulo(titulo: string): void {
+    if (typeof titulo !== "string" || !titulo.trim() || [...titulo].length > 255) {
+      throw new EventoInvalidoError("Título é obrigatório e deve ter até 255 caracteres");
+    }
+  }
+
+  private static validarDescricao(descricao: string): void {
+    if (typeof descricao !== "string" || !descricao.trim()) {
+      throw new EventoInvalidoError("Descrição é obrigatória");
+    }
+  }
+
+  private static normalizarDatas(inicio: string, fim: string): [string, string] {
+    const inicioMs = Evento.lerData(inicio);
+    const fimMs = Evento.lerData(fim);
+    if (fimMs <= inicioMs) {
+      throw new EventoInvalidoError("A data de término deve ser posterior ao início");
+    }
+    return [new Date(inicioMs).toISOString(), new Date(fimMs).toISOString()];
+  }
+
+  private static lerData(valor: string): number {
+    const formato = /^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+    const timestamp = typeof valor === "string" && formato.test(valor) ? Date.parse(valor) : NaN;
+    if (!Number.isFinite(timestamp)) {
+      throw new EventoInvalidoError("Informe datas de início e término válidas no formato ISO");
+    }
+    const dia = valor.slice(0, 10);
+    if (dia.startsWith("0000") || new Date(dia).toISOString().slice(0, 10) !== dia) {
+      throw new EventoInvalidoError("Informe datas de início e término válidas no calendário");
+    }
+    return timestamp;
+  }
+
+  private static validarLimite(limite: number): void {
+    if (!Number.isInteger(limite) || limite < 0 || limite > 2_147_483_647) {
+      throw new EventoInvalidoError("O limite de ingressos por CPF deve ser um inteiro entre 0 e 2147483647");
+    }
   }
 }

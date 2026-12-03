@@ -1,4 +1,4 @@
-import { Inscricao } from "../entidades/Inscricao";
+import { EstadoInscricao, Inscricao } from "../entidades/Inscricao";
 
 export interface InscricaoRepositorio {
   buscarPorId(id: string): Promise<Inscricao | null>;
@@ -7,5 +7,5 @@ export interface InscricaoRepositorio {
   listarPorLote(lote_id: string): Promise<Inscricao[]>;
   listarPendentesExpiradas(ate: Date): Promise<Inscricao[]>;
   salvar(inscricao: Inscricao): Promise<void>;
-  atualizar(inscricao: Inscricao): Promise<void>;
+  atualizar(inscricao: Inscricao, estadoAnterior?: EstadoInscricao): Promise<void>;
 }

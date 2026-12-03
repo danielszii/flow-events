@@ -1,9 +1,6 @@
 import { InscricaoRepositorio } from "../../../dominio/repositorios/InscricaoRepositorio";
 import { InscricaoNaoEncontradaError } from "../../erros/InscricaoNaoEncontradaError";
-import {
-  CancelarInscricaoInputDTO,
-  CancelarInscricaoOutputDTO,
-} from "../../dto/inscricao/CancelarInscricaoDTO";
+import { CancelarInscricaoInputDTO, CancelarInscricaoOutputDTO } from "../../dto/inscricao/CancelarInscricaoDTO";
 import { UseCase } from "../UseCase";
 import { PromotorFilaEspera } from "./PromoverFilaEspera";
 
@@ -12,7 +9,7 @@ export class CancelarInscricao implements UseCase<CancelarInscricaoInputDTO, Can
     private readonly inscricaoRepositorio: InscricaoRepositorio,
     private readonly promotorFilaEspera: PromotorFilaEspera,
     private readonly obterAgora: () => Date = () => new Date(),
-  ) {}
+  ) { }
 
   public async execute(input: CancelarInscricaoInputDTO): Promise<CancelarInscricaoOutputDTO> {
     if (typeof input.id !== "string" || !input.id.trim()) {
@@ -30,8 +27,9 @@ export class CancelarInscricao implements UseCase<CancelarInscricaoInputDTO, Can
     }
     const liberouVaga = inscricao.ocupaVagaEm(agora);
 
+    const estadoAnterior = inscricao.estado;
     inscricao.cancelar();
-    await this.inscricaoRepositorio.atualizar(inscricao);
+    await this.inscricaoRepositorio.atualizar(inscricao, estadoAnterior);
     const promovida = liberouVaga
       ? await this.promotorFilaEspera.execute({ lote_id: inscricao.lote_id })
       : null;

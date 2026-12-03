@@ -2,6 +2,7 @@ import { FilaEspera, FilaEsperaProps } from "../../../dominio/entidades/FilaEspe
 import { FilaEsperaRepositorio } from "../../../dominio/repositorios/FilaEsperaRepositorio";
 import { conexaoPostgres } from "./PostgresConexao";
 import { Inscricao } from "../../../dominio/entidades/Inscricao";
+import { Usuario } from "../../../dominio/entidades/Usuario";
 import {
   PromocaoAtomicaInput,
   PromocaoAtomicaResultado,
@@ -74,10 +75,16 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
   }
 
   public async reservarAtomica(input: ReservaAtomicaInput): Promise<ReservaAtomicaResultado> {
+      const cpf = Usuario.normalizarCpf(input.cpf);
       const client = await conexaoPostgres.connect();
 
       try {
         await client.query("BEGIN");
+        // O limite por CPF vale para todos os lotes do evento.
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array($1::text, $2::text)::text, 0))",
+          [input.evento_id, cpf],
+        );
         await client.query(
           "SELECT id FROM lotes WHERE id = $1 FOR UPDATE",
           [input.lote_id],
@@ -99,12 +106,12 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
            FROM inscricoes i
            INNER JOIN usuarios u ON u.id = i.usuario_id
            WHERE i.evento_id = $1
-             AND u.cpf = $2
+             AND translate(u.cpf, '.- ', '') = $2
              AND (
                i.estado IN ('CONFIRMADA', 'ATENDIDA')
                OR (i.estado = 'PENDENTE' AND i.expira_em > $3)
              )`,
-          [input.evento_id, input.cpf, input.reservado_em.toISOString()],
+          [input.evento_id, cpf, input.reservado_em.toISOString()],
         );
         if (Number(cpfAtivo.rows[0]?.quantidade ?? 0) >= input.limite_ingressos_cpf) {
           await client.query("ROLLBACK");
@@ -178,10 +185,16 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
   }
 
   public async promoverAtomica(input: PromocaoAtomicaInput): Promise<PromocaoAtomicaResultado> {
+    const cpf = Usuario.normalizarCpf(input.cpf);
     const client = await conexaoPostgres.connect();
 
     try {
       await client.query("BEGIN");
+      // O limite por CPF vale para todos os lotes do evento.
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array($1::text, $2::text)::text, 0))",
+        [input.evento_id, cpf],
+      );
       await client.query(
         "SELECT id FROM lotes WHERE id = $1 FOR UPDATE",
         [input.lote_id],
@@ -220,12 +233,12 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
          FROM inscricoes i
          INNER JOIN usuarios u ON u.id = i.usuario_id
          WHERE i.evento_id = $1
-           AND u.cpf = $2
+           AND translate(u.cpf, '.- ', '') = $2
            AND (
              i.estado IN ('CONFIRMADA', 'ATENDIDA')
              OR (i.estado = 'PENDENTE' AND i.expira_em > $3)
            )`,
-        [input.evento_id, input.cpf, input.reservado_em.toISOString()],
+        [input.evento_id, cpf, input.reservado_em.toISOString()],
       );
       if (Number(cpfAtivo.rows[0]?.quantidade ?? 0) >= input.limite_ingressos_cpf) {
         await client.query("ROLLBACK");

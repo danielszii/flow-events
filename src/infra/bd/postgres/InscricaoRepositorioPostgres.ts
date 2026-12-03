@@ -1,5 +1,8 @@
+import { InscricaoEstadoAlteradoError } from "../../../dominio/erros/InscricaoEstadoAlteradoError";
+import { InscricaoInvalidaError } from "../../../dominio/erros/InscricaoInvalidaError";
 import { EstadoInscricao, Inscricao, InscricaoProps } from "../../../dominio/entidades/Inscricao";
 import { InscricaoRepositorio } from "../../../dominio/repositorios/InscricaoRepositorio";
+import { Usuario } from "../../../dominio/entidades/Usuario";
 import { conexaoPostgres } from "./PostgresConexao";
 
 type InscricaoRow = {
@@ -48,8 +51,8 @@ export class InscricaoRepositorioPostgres implements InscricaoRepositorio {
               i.reservado_em, i.expira_em, i.confirmado_em, i.criado_em
        FROM inscricoes i
        INNER JOIN usuarios u ON u.id = i.usuario_id
-       WHERE u.cpf = $1 AND i.evento_id = $2`,
-      [cpf, evento_id]
+       WHERE translate(u.cpf, '.- ', '') = $1 AND i.evento_id = $2`,
+      [Usuario.normalizarCpf(cpf), evento_id]
     );
 
     return result.rows.map((row) => this.toEntity(row));
@@ -101,15 +104,40 @@ export class InscricaoRepositorioPostgres implements InscricaoRepositorio {
     );
   }
 
-  public async atualizar(inscricao: Inscricao): Promise<void> {
+  public async atualizar(inscricao: Inscricao, estadoAnterior?: EstadoInscricao): Promise<void> {
     const props = inscricao.toPersistence();
+    if (props.estado === EstadoInscricao.CONFIRMADA && estadoAnterior === EstadoInscricao.PENDENTE) {
+      const client = await conexaoPostgres.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("SELECT id FROM lotes WHERE id = $1 FOR UPDATE", [props.lote_id]);
+        const resultado = await client.query(
+          `UPDATE inscricoes SET estado = $1, confirmado_em = $2
+           WHERE id = $3 AND estado = $4 AND expira_em > clock_timestamp()`,
+          [props.estado, props.confirmado_em, props.id, estadoAnterior],
+        );
+        if (resultado.rowCount === 0) {
+          throw new InscricaoInvalidaError("A reserva mudou de estado ou expirou antes da confirmação");
+        }
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      return;
+    }
 
-    await conexaoPostgres.query(
+    const resultado = await conexaoPostgres.query(
       `UPDATE inscricoes SET
         estado = $1, confirmado_em = $2
-       WHERE id = $3`,
-      [props.estado, props.confirmado_em, props.id]
+       WHERE id = $3 AND ($4::varchar IS NULL OR estado = $4)`,
+      [props.estado, props.confirmado_em, props.id, estadoAnterior ?? null],
     );
+    if (estadoAnterior !== undefined && resultado.rowCount === 0) {
+      throw new InscricaoEstadoAlteradoError();
+    }
   }
 
   private toEntity(row: InscricaoRow): Inscricao {

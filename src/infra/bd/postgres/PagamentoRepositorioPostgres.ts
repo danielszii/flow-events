@@ -143,6 +143,14 @@ export class PagamentoRepositorioPostgres implements PagamentoRepositorio {
     const client = await conexaoPostgres.connect();
     try {
       await client.query("BEGIN");
+      await client.query(
+        `SELECT l.id
+         FROM lotes l
+         INNER JOIN inscricoes i ON i.lote_id = l.id
+         WHERE i.id = $1
+         FOR UPDATE OF l`,
+        [inscricaoProps.id],
+      );
       const atual = await client.query<{
         pagamento_estado: string;
         inscricao_estado: string;
@@ -171,12 +179,15 @@ export class PagamentoRepositorioPostgres implements PagamentoRepositorio {
         throw new PagamentoInvalidoError("Pagamento ou reserva não podem mais ser confirmados");
       }
 
-      await client.query(
+      const confirmacao = await client.query(
         `UPDATE inscricoes
          SET estado = $1, confirmado_em = $2
-         WHERE id = $3`,
+         WHERE id = $3 AND expira_em > clock_timestamp()`,
         [inscricaoProps.estado, inscricaoProps.confirmado_em, inscricaoProps.id],
       );
+      if (confirmacao.rowCount === 0) {
+        throw new PagamentoInvalidoError("A reserva expirou antes do processamento da confirmação");
+      }
       await client.query(
         `UPDATE pagamentos
          SET estado = $1, atualizado_em = $2, pago_em = $3

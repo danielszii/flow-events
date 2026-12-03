@@ -9,28 +9,11 @@ import { PublicarEvento } from "../src/aplicacao/usecase/evento/PublicarEvento";
 import { UpdateEvento } from "../src/aplicacao/usecase/evento/UpdateEvento";
 import { Evento } from "../src/dominio/entidades/Evento";
 import { EventoRepositorio } from "../src/dominio/repositorios/EventoRepositorio";
+import { EventoRepositorioMemoria } from "../src/infra/bd/memoria/EventoRepositorioMemoria";
 import { EventoControle } from "../src/infra/web/express/controle/EventoControle";
 import { createEventoRoutes } from "../src/infra/web/express/routes/EventoRoutes";
 
-function criarApp(eventoInicial: Evento | null) {
-  let eventoSalvo = eventoInicial;
-  const repositorio: EventoRepositorio = {
-    buscarPorId: async (id) => eventoSalvo?.id === id ? eventoSalvo : null,
-    listar: async () => eventoSalvo ? [eventoSalvo] : [],
-    salvar: async (evento) => {
-      eventoSalvo = evento;
-    },
-    remover: async (id) => {
-      if (eventoSalvo?.id !== id) {
-        return false;
-      }
-      eventoSalvo = null;
-      return true;
-    },
-    atualizar: async (evento) => {
-      eventoSalvo = evento;
-    },
-  };
+function criarApp(repositorio: EventoRepositorio) {
 
   const controle = new EventoControle(
     new CreateEvento(repositorio),
@@ -41,8 +24,17 @@ function criarApp(eventoInicial: Evento | null) {
     new PublicarEvento(repositorio),
   );
   const app = express();
+  app.use(express.json());
   app.use(createEventoRoutes(controle));
   return app;
+}
+
+async function criarAppComEvento(evento: Evento | null) {
+  const repositorio = new EventoRepositorioMemoria();
+  if (evento) {
+    await repositorio.salvar(evento);
+  }
+  return criarApp(repositorio);
 }
 
 async function comServidor<T>(
@@ -78,7 +70,7 @@ function criarEvento(): Evento {
 
 test("publica evento em rascunho pela API", async () => {
   const evento = criarEvento();
-  const app = criarApp(evento);
+  const app = await criarAppComEvento(evento);
 
   await comServidor(app, async (url) => {
     const response = await fetch(`${url}/eventos/${evento.id}/publicar`, {
@@ -93,7 +85,7 @@ test("publica evento em rascunho pela API", async () => {
 });
 
 test("retorna 404 quando o evento não existe", async () => {
-  const app = criarApp(null);
+  const app = await criarAppComEvento(null);
 
   await comServidor(app, async (url) => {
     const response = await fetch(`${url}/eventos/inexistente/publicar`, {
@@ -107,7 +99,7 @@ test("retorna 404 quando o evento não existe", async () => {
 test("retorna 409 ao tentar publicar evento que já foi publicado", async () => {
   const evento = criarEvento();
   evento.publicar();
-  const app = criarApp(evento);
+  const app = await criarAppComEvento(evento);
 
   await comServidor(app, async (url) => {
     const response = await fetch(`${url}/eventos/${evento.id}/publicar`, {
@@ -115,5 +107,63 @@ test("retorna 409 ao tentar publicar evento que já foi publicado", async () => 
     });
 
     assert.equal(response.status, 409);
+  });
+});
+
+test("valida campos e datas antes de cadastrar evento pela API", async () => {
+  const repositorio = new EventoRepositorioMemoria();
+  await comServidor(criarApp(repositorio), async (url) => {
+    const evento = {
+      titulo: "Evento",
+      descricao: "Descrição",
+      data_hora_inicio: "2030-01-01T08:00:00-03:00",
+      data_hora_fim: "2030-01-01T12:00:00-03:00",
+      limite_ingressos_cpf: 2,
+    };
+    for (const alteracao of [
+      { descricao: undefined },
+      { titulo: " " },
+      { data_hora_inicio: "2030-02-30" },
+      { data_hora_fim: evento.data_hora_inicio },
+      { limite_ingressos_cpf: 1.5 },
+      { limite_ingressos_cpf: -1 },
+    ]) {
+      const resposta = await fetch(`${url}/eventos`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...evento, ...alteracao }),
+      });
+      assert.equal(resposta.status, 400, JSON.stringify(alteracao));
+    }
+    assert.equal((await repositorio.listar()).length, 0);
+
+    const resposta = await fetch(`${url}/eventos`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(evento),
+    });
+    assert.equal(resposta.status, 201);
+    const [salvo] = await repositorio.listar();
+    assert.equal(salvo.estado, "RASCUNHO");
+  });
+});
+
+test("valida atualização de uma única data usando a outra data do evento", async () => {
+  const repositorio = new EventoRepositorioMemoria();
+  const evento = criarEvento();
+  await repositorio.salvar(evento);
+  await comServidor(criarApp(repositorio), async (url) => {
+    const atualizar = (id: string, dados: object) => fetch(`${url}/eventos/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(dados),
+    });
+    assert.equal((await atualizar(evento.id, { titulo: "Novo título", data_hora_fim: "2029-12-31" })).status, 400);
+    assert.equal((await repositorio.buscarPorId(evento.id))?.titulo, evento.titulo);
+    assert.equal((await atualizar("ausente", { titulo: "Novo título" })).status, 404);
+
+    const fim = "2030-02-01T00:00:00.000Z";
+    assert.equal((await atualizar(evento.id, { data_hora_fim: fim })).status, 200);
+    assert.equal((await repositorio.buscarPorId(evento.id))?.data_hora_fim, fim);
   });
 });

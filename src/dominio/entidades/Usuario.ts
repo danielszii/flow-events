@@ -14,7 +14,8 @@ export class Usuario {
   }
 
   public static create(cpf: string, nome: string, email: string): Usuario {
-    if (!cpf || !cpf.trim()) {
+    const cpfNormalizado = typeof cpf === "string" ? Usuario.normalizarCpf(cpf) : "";
+    if (!cpfNormalizado.trim()) {
       throw new Error('CPF é obrigatório');
     }
     if (!nome || !nome.trim()) {
@@ -26,11 +27,15 @@ export class Usuario {
 
     return new Usuario({
       id: crypto.randomUUID().toString(),
-      cpf,
+      cpf: cpfNormalizado,
       nome,
       email,
       criado_em: new Date().toISOString(),
     });
+  }
+
+  public static normalizarCpf(cpf: string): string {
+    return cpf.replace(/[.\- ]/g, "");
   }
 
   public static fromPersistence(props: UsuarioProps): Usuario {

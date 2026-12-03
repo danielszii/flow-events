@@ -7,6 +7,19 @@ import { UpdateEvento } from "../../../../aplicacao/usecase/evento/UpdateEvento"
 import { PublicarEvento } from "../../../../aplicacao/usecase/evento/PublicarEvento";
 import { EventoNaoEncontradoError } from "../../../../aplicacao/erros/EventoNaoEncontradoError";
 import { EventoEstadoInvalidoError } from "../../../../dominio/erros/EventoEstadoInvalidoError";
+import { EventoInvalidoError } from "../../../../dominio/erros/EventoInvalidoError";
+import { z } from "zod";
+
+const eventoSchema = z.object({
+  titulo: z.string(),
+  descricao: z.string(),
+  data_hora_inicio: z.string(),
+  data_hora_fim: z.string(),
+  limite_ingressos_cpf: z.number(),
+});
+
+const atualizarEventoSchema = eventoSchema.partial()
+  .refine((dados) => Object.keys(dados).length > 0, "Informe algum campo do evento para atualizar");
 
 export class EventoControle {
   constructor(
@@ -19,12 +32,20 @@ export class EventoControle {
   ) { }
 
   public async criarEvento(req: Request, res: Response) {
+    const dados = eventoSchema.safeParse(req.body);
+    if (!dados.success) {
+      res.status(400).json({ error: "Dados do evento inválidos", detalhes: dados.error.flatten().fieldErrors });
+      return;
+    }
     try {
-      const { titulo, descricao, data_hora_inicio, data_hora_fim, limite_ingressos_cpf } = req.body;
-      const evento = await this.createEvento.execute({ titulo, descricao, data_hora_inicio, data_hora_fim, limite_ingressos_cpf });
+      const evento = await this.createEvento.execute(dados.data);
       res.status(201).json({ data: evento.id, message: "Evento criado com sucesso!" });
     } catch (error) {
-      res.status(500).json({ error: error instanceof Error ? error.message : 'Internal server error' });
+      if (error instanceof EventoInvalidoError) {
+        res.status(400).json({ error: error.message });
+        return;
+      }
+      res.status(500).json({ error: 'Internal server error' });
     }
   }
 
@@ -70,19 +91,29 @@ export class EventoControle {
   }
 
   public async atualizarEvento(req: Request, res: Response) {
+    const id = req.params.id;
+    if (typeof id !== "string" || !id.trim()) {
+      res.status(400).json({ error: "ID inválido" });
+      return;
+    }
+    const dados = atualizarEventoSchema.safeParse(req.body);
+    if (!dados.success) {
+      res.status(400).json({ error: "Dados do evento inválidos", detalhes: dados.error.flatten() });
+      return;
+    }
     try {
-      const id = req.params.id;
-      if (typeof id !== "string") {
-        res.status(400).json({ error: "ID inválido" });
-        return;
-      }
-      const { titulo, descricao, data_hora_inicio, data_hora_fim, limite_ingressos_cpf } = req.body;
-      const result = await this.updateEvento.execute({
-        id, titulo, descricao, data_hora_inicio, data_hora_fim, limite_ingressos_cpf
-      });
+      const result = await this.updateEvento.execute({ id, ...dados.data });
       res.status(200).json(result);
     } catch (error) {
-      res.status(500).json({ error: error instanceof Error ? error.message : 'Internal server error' });
+      if (error instanceof EventoInvalidoError) {
+        res.status(400).json({ error: error.message });
+        return;
+      }
+      if (error instanceof EventoNaoEncontradoError) {
+        res.status(404).json({ error: error.message });
+        return;
+      }
+      res.status(500).json({ error: 'Internal server error' });
     }
   }
 

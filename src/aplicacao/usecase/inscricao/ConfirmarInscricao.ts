@@ -1,8 +1,5 @@
 import { InscricaoNaoEncontradaError } from "../../erros/InscricaoNaoEncontradaError";
-import {
-  ConfirmarInscricaoInputDTO,
-  ConfirmarInscricaoOutputDTO,
-} from "../../dto/inscricao/ConfirmarInscricaoDTO";
+import { ConfirmarInscricaoInputDTO, ConfirmarInscricaoOutputDTO } from "../../dto/inscricao/ConfirmarInscricaoDTO";
 import { InscricaoRepositorio } from "../../../dominio/repositorios/InscricaoRepositorio";
 import { UseCase } from "../UseCase";
 
@@ -23,8 +20,9 @@ export class ConfirmarInscricao implements UseCase<ConfirmarInscricaoInputDTO, C
     }
 
     const confirmadoEm = this.obterAgora();
+    const estadoAnterior = inscricao.estado;
     inscricao.confirmarPagamento(confirmadoEm);
-    await this.inscricaoRepositorio.atualizar(inscricao);
+    await this.inscricaoRepositorio.atualizar(inscricao, estadoAnterior);
 
     return {
       id: inscricao.id,

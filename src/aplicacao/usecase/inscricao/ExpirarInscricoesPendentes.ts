@@ -3,6 +3,8 @@ import {
   ExpirarInscricoesOutputDTO,
 } from "../../dto/inscricao/ExpirarInscricoesDTO";
 import { InscricaoRepositorio } from "../../../dominio/repositorios/InscricaoRepositorio";
+import { EstadoInscricao } from "../../../dominio/entidades/Inscricao";
+import { InscricaoEstadoAlteradoError } from "../../../dominio/erros/InscricaoEstadoAlteradoError";
 import { UseCase } from "../UseCase";
 import { PromotorFilaEspera } from "./PromoverFilaEspera";
 
@@ -22,10 +24,19 @@ export class ExpirarInscricoesPendentes
 
     const expiradas = await this.inscricaoRepositorio.listarPendentesExpiradas(agora);
 
+    let quantidadeExpirada = 0;
     let quantidadePromovida = 0;
     for (const inscricao of expiradas) {
       inscricao.expirar(agora);
-      await this.inscricaoRepositorio.atualizar(inscricao);
+      try {
+        await this.inscricaoRepositorio.atualizar(inscricao, EstadoInscricao.PENDENTE);
+      } catch (error) {
+        if (error instanceof InscricaoEstadoAlteradoError) {
+          continue;
+        }
+        throw error;
+      }
+      quantidadeExpirada += 1;
       const promovida = await this.promotorFilaEspera.execute({ lote_id: inscricao.lote_id });
       if (promovida) {
         quantidadePromovida += 1;
@@ -33,7 +44,7 @@ export class ExpirarInscricoesPendentes
     }
 
     return {
-      quantidade_expirada: expiradas.length,
+      quantidade_expirada: quantidadeExpirada,
       quantidade_promovida: quantidadePromovida,
     };
   }

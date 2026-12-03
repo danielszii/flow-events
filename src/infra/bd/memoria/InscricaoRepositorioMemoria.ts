@@ -1,7 +1,9 @@
+import { InscricaoEstadoAlteradoError } from "../../../dominio/erros/InscricaoEstadoAlteradoError";
 import { Inscricao } from "../../../dominio/entidades/Inscricao";
 import { EstadoInscricao } from "../../../dominio/entidades/Inscricao";
 import { InscricaoRepositorio } from "../../../dominio/repositorios/InscricaoRepositorio";
 import { UsuarioRepositorio } from "../../../dominio/repositorios/UsuarioRepositorio";
+import { Usuario } from "../../../dominio/entidades/Usuario";
 
 export class InscricaoRepositorioMemoria implements InscricaoRepositorio {
   private readonly inscricoes = new Map<string, Inscricao>();
@@ -9,7 +11,8 @@ export class InscricaoRepositorioMemoria implements InscricaoRepositorio {
   constructor(private readonly usuarioRepositorio: UsuarioRepositorio) {}
 
   public async buscarPorId(id: string): Promise<Inscricao | null> {
-    return this.inscricoes.get(id) ?? null;
+    const inscricao = this.inscricoes.get(id);
+    return inscricao ? Inscricao.fromPersistence(inscricao.toPersistence()) : null;
   }
 
   public async listarPorUsuario(usuario_id: string): Promise<Inscricao[]> {
@@ -19,8 +22,9 @@ export class InscricaoRepositorioMemoria implements InscricaoRepositorio {
 
   public async listarPorCpfEEvento(cpf: string, evento_id: string): Promise<Inscricao[]> {
     const usuarios = await this.usuarioRepositorio.listar();
+    const cpfNormalizado = Usuario.normalizarCpf(cpf);
     const usuarioIds = new Set(
-      usuarios.filter((usuario) => usuario.cpf === cpf).map((usuario) => usuario.id),
+      usuarios.filter((usuario) => Usuario.normalizarCpf(usuario.cpf) === cpfNormalizado).map((usuario) => usuario.id),
     );
 
     return [...this.inscricoes.values()].filter((inscricao) => (
@@ -41,7 +45,7 @@ export class InscricaoRepositorioMemoria implements InscricaoRepositorio {
     return [...this.inscricoes.values()].filter((inscricao) => (
       inscricao.estado === EstadoInscricao.PENDENTE
       && new Date(inscricao.expira_em).getTime() <= ate.getTime()
-    ));
+    )).map((inscricao) => Inscricao.fromPersistence(inscricao.toPersistence()));
   }
 
   public async salvar(inscricao: Inscricao): Promise<void> {
@@ -52,8 +56,12 @@ export class InscricaoRepositorioMemoria implements InscricaoRepositorio {
     this.inscricoes.set(inscricao.id, inscricao);
   }
 
-  public async atualizar(inscricao: Inscricao): Promise<void> {
-    if (!this.inscricoes.has(inscricao.id)) {
+  public async atualizar(inscricao: Inscricao, estadoAnterior?: EstadoInscricao): Promise<void> {
+    const atual = this.inscricoes.get(inscricao.id);
+    if (estadoAnterior !== undefined && atual?.estado !== estadoAnterior) {
+      throw new InscricaoEstadoAlteradoError();
+    }
+    if (!atual) {
       throw new Error(`Inscrição com ID ${inscricao.id} não encontrada`);
     }
 
