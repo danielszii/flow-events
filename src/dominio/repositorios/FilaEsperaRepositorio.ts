@@ -1,5 +1,5 @@
 import { FilaEspera } from "../entidades/FilaEspera";
-import { Inscricao } from "../entidades/Inscricao";
+import { Inscricao, PrecoInscricao } from "../entidades/Inscricao";
 
 export type ReservaAtomicaInput = {
   usuario_id: string;
@@ -9,13 +9,15 @@ export type ReservaAtomicaInput = {
   quantidade_total: number;
   limite_ingressos_cpf: number;
   reservado_em: Date;
+  preco?: PrecoInscricao;
 };
 
 export type ReservaAtomicaResultado =
   | { tipo: "RESERVA"; inscricao: Inscricao }
   | { tipo: "FILA_ESPERA"; entrada: FilaEspera }
   | { tipo: "JA_NA_FILA" }
-  | { tipo: "LIMITE_CPF_EXCEDIDO" };
+  | { tipo: "LIMITE_CPF_EXCEDIDO" }
+  | { tipo: "CUPOM_SEM_USOS" };
 
 export type PromocaoAtomicaInput = {
   entrada_id: string;

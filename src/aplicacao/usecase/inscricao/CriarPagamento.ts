@@ -98,7 +98,7 @@ export class CriarPagamento implements UseCase<CriarPagamentoInputDTO, CriarPaga
       );
     }
 
-    const valorCentavos = Math.round(lote.preco * 100);
+    const valorCentavos = inscricao.valor_final_centavos ?? Math.round(lote.preco * 100);
     if (!Number.isSafeInteger(valorCentavos) || valorCentavos <= 0) {
       throw new Error(`Preço inválido para criar pagamento do lote ${lote.id}`);
     }

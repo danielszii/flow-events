@@ -1,7 +1,8 @@
+import { PoolClient } from "pg";
 import { FilaEspera, FilaEsperaProps } from "../../../dominio/entidades/FilaEspera";
 import { FilaEsperaRepositorio } from "../../../dominio/repositorios/FilaEsperaRepositorio";
 import { conexaoPostgres } from "./PostgresConexao";
-import { Inscricao } from "../../../dominio/entidades/Inscricao";
+import { Inscricao, PrecoInscricao } from "../../../dominio/entidades/Inscricao";
 import { Usuario } from "../../../dominio/entidades/Usuario";
 import {
   PromocaoAtomicaInput,
@@ -17,12 +18,17 @@ type FilaEsperaRow = {
   lote_id: string;
   estado: string;
   criado_em: Date | string;
+  cupom_id: string | null;
+  valor_original_centavos: string | number | null;
+  valor_desconto_centavos: string | number | null;
+  valor_final_centavos: string | number | null;
 };
 
 export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
   public async buscarPorUsuarioELote(usuario_id: string, lote_id: string): Promise<FilaEspera | null> {
     const result = await conexaoPostgres.query<FilaEsperaRow>(
-      `SELECT id, usuario_id, evento_id, lote_id, estado, criado_em
+      `SELECT id, usuario_id, evento_id, lote_id, estado, criado_em,
+              cupom_id, valor_original_centavos, valor_desconto_centavos, valor_final_centavos
        FROM fila_espera
        WHERE usuario_id = $1 AND lote_id = $2
        LIMIT 1`,
@@ -35,10 +41,11 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
 
   public async listarPorLoteEmOrdemDeEntrada(lote_id: string): Promise<FilaEspera[]> {
     const result = await conexaoPostgres.query<FilaEsperaRow>(
-      `SELECT id, usuario_id, evento_id, lote_id, estado, criado_em
+      `SELECT id, usuario_id, evento_id, lote_id, estado, criado_em,
+              cupom_id, valor_original_centavos, valor_desconto_centavos, valor_final_centavos
        FROM fila_espera
        WHERE lote_id = $1
-       ORDER BY criado_em ASC`,
+       ORDER BY criado_em ASC, id ASC`,
       [lote_id]
     );
 
@@ -50,8 +57,9 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
 
     await conexaoPostgres.query(
       `INSERT INTO fila_espera (
-        id, usuario_id, evento_id, lote_id, estado, criado_em
-      ) VALUES ($1, $2, $3, $4, $5, $6)`,
+        id, usuario_id, evento_id, lote_id, estado, criado_em,
+        cupom_id, valor_original_centavos, valor_desconto_centavos, valor_final_centavos
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
       [
         props.id,
         props.usuario_id,
@@ -59,18 +67,43 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
         props.lote_id,
         "AGUARDANDO",
         props.criado_em,
+        props.cupom_id ?? null,
+        props.valor_original_centavos ?? null,
+        props.valor_desconto_centavos ?? null,
+        props.valor_final_centavos ?? null,
       ]
     );
   }
 
   public async remover(id: string): Promise<void> {
-    const result = await conexaoPostgres.query(
-      "DELETE FROM fila_espera WHERE id = $1",
-      [id]
-    );
-
-    if ((result.rowCount ?? 0) === 0) {
-      throw new Error(`Entrada de fila ${id} não encontrada`);
+    const client = await conexaoPostgres.connect();
+    try {
+      await client.query("BEGIN");
+      const entrada = await client.query<{ cupom_id: string | null }>(
+        "SELECT cupom_id FROM fila_espera WHERE id = $1 FOR UPDATE",
+        [id],
+      );
+      if (!entrada.rows[0]) {
+        throw new Error(`Entrada de fila ${id} não encontrada`);
+      }
+      if (entrada.rows[0].cupom_id) {
+        const uso = await client.query(
+          `UPDATE cupom_usos SET estado = 'LIBERADO'
+           WHERE referencia_tipo = 'FILA_ESPERA' AND referencia_id = $1
+             AND cupom_id = $2 AND estado = 'RESERVADO'`,
+          [id, entrada.rows[0].cupom_id],
+        );
+        if (uso.rowCount !== 1) {
+          throw new Error(`Uso do cupom da entrada ${id} não foi encontrado`);
+        }
+      }
+      await client.query("DELETE FROM fila_espera WHERE id = $1", [id]);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
     }
   }
 
@@ -118,6 +151,15 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
           return { tipo: "LIMITE_CPF_EXCEDIDO" };
         }
 
+        const filaNaFrente = await client.query<{ id: string }>(
+          `SELECT id
+           FROM fila_espera
+           WHERE lote_id = $1
+           ORDER BY criado_em ASC, id ASC
+           LIMIT 1
+           FOR UPDATE`,
+          [input.lote_id],
+        );
         const ocupadas = await client.query<{ quantidade: string }>(
           `SELECT COUNT(*)::text AS quantidade
            FROM inscricoes
@@ -128,17 +170,33 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
              )`,
           [input.lote_id, input.reservado_em.toISOString()],
         );
-        if (Number(ocupadas.rows[0]?.quantidade ?? 0) >= input.quantidade_total) {
+        if (
+          filaNaFrente.rows.length > 0
+          || Number(ocupadas.rows[0]?.quantidade ?? 0) >= input.quantidade_total
+        ) {
           const entrada = FilaEspera.create(
             input.usuario_id,
             input.evento_id,
             input.lote_id,
             input.reservado_em,
+            input.preco,
           );
+          const cupomReservado = await this.reservarUsoCupom(
+            client,
+            input.preco?.cupom_id,
+            input.evento_id,
+            "FILA_ESPERA",
+            entrada.id,
+          );
+          if (!cupomReservado) {
+            await client.query("ROLLBACK");
+            return { tipo: "CUPOM_SEM_USOS" };
+          }
           await client.query(
             `INSERT INTO fila_espera (
-               id, usuario_id, evento_id, lote_id, estado, criado_em
-             ) VALUES ($1, $2, $3, $4, 'AGUARDANDO', $5)
+               id, usuario_id, evento_id, lote_id, estado, criado_em,
+               cupom_id, valor_original_centavos, valor_desconto_centavos, valor_final_centavos
+             ) VALUES ($1, $2, $3, $4, 'AGUARDANDO', $5, $6, $7, $8, $9)
              ON CONFLICT (usuario_id, lote_id) DO NOTHING`,
             [
               entrada.id,
@@ -146,6 +204,10 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
               entrada.evento_id,
               entrada.lote_id,
               entrada.criado_em,
+              entrada.cupom_id,
+              entrada.valor_original_centavos,
+              entrada.valor_desconto_centavos,
+              entrada.valor_final_centavos,
             ],
           );
           await client.query("COMMIT");
@@ -157,12 +219,25 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
           input.evento_id,
           input.lote_id,
           input.reservado_em,
+          input.preco,
         );
+        const cupomReservado = await this.reservarUsoCupom(
+          client,
+          input.preco?.cupom_id,
+          input.evento_id,
+          "INSCRICAO",
+          inscricao.id,
+        );
+        if (!cupomReservado) {
+          await client.query("ROLLBACK");
+          return { tipo: "CUPOM_SEM_USOS" };
+        }
         await client.query(
           `INSERT INTO inscricoes (
              id, usuario_id, evento_id, lote_id, estado,
-             reservado_em, expira_em, confirmado_em, criado_em
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, $8)`,
+             reservado_em, expira_em, confirmado_em, criado_em,
+             cupom_id, valor_original_centavos, valor_desconto_centavos, valor_final_centavos
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10, $11, $12)`,
           [
             inscricao.id,
             inscricao.usuario_id,
@@ -172,6 +247,10 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
             inscricao.reservado_em,
             inscricao.expira_em,
             inscricao.criado_em,
+            inscricao.cupom_id,
+            inscricao.valor_original_centavos,
+            inscricao.valor_desconto_centavos,
+            inscricao.valor_final_centavos,
           ],
         );
         await client.query("COMMIT");
@@ -201,14 +280,16 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
       );
 
       const entrada = await client.query<FilaEsperaRow>(
-        `SELECT id, usuario_id, evento_id, lote_id, estado, criado_em
+        `SELECT id, usuario_id, evento_id, lote_id, estado, criado_em,
+                cupom_id, valor_original_centavos, valor_desconto_centavos, valor_final_centavos
          FROM fila_espera
-         WHERE id = $1 AND lote_id = $2
+         WHERE lote_id = $1
+         ORDER BY criado_em ASC, id ASC
          LIMIT 1
          FOR UPDATE`,
-        [input.entrada_id, input.lote_id],
+        [input.lote_id],
       );
-      if (entrada.rows.length === 0) {
+      if (entrada.rows.length === 0 || entrada.rows[0].id !== input.entrada_id) {
         await client.query("ROLLBACK");
         return null;
       }
@@ -250,12 +331,14 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
         input.evento_id,
         input.lote_id,
         input.reservado_em,
+        this.precoDaEntrada(entrada.rows[0]),
       );
       await client.query(
         `INSERT INTO inscricoes (
            id, usuario_id, evento_id, lote_id, estado,
-           reservado_em, expira_em, confirmado_em, criado_em
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, $8)`,
+           reservado_em, expira_em, confirmado_em, criado_em,
+           cupom_id, valor_original_centavos, valor_desconto_centavos, valor_final_centavos
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10, $11, $12)`,
         [
           inscricao.id,
           inscricao.usuario_id,
@@ -265,8 +348,23 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
           inscricao.reservado_em,
           inscricao.expira_em,
           inscricao.criado_em,
+          inscricao.cupom_id,
+          inscricao.valor_original_centavos,
+          inscricao.valor_desconto_centavos,
+          inscricao.valor_final_centavos,
         ],
       );
+      if (entrada.rows[0].cupom_id) {
+        const usoTransferido = await client.query(
+          `UPDATE cupom_usos SET referencia_tipo = 'INSCRICAO', referencia_id = $1
+           WHERE referencia_tipo = 'FILA_ESPERA' AND referencia_id = $2
+             AND cupom_id = $3 AND estado = 'RESERVADO'`,
+          [inscricao.id, input.entrada_id, entrada.rows[0].cupom_id],
+        );
+        if (usoTransferido.rowCount !== 1) {
+          throw new Error(`Uso do cupom da entrada ${input.entrada_id} não foi encontrado`);
+        }
+      }
       await client.query(
         "DELETE FROM fila_espera WHERE id = $1",
         [input.entrada_id],
@@ -288,6 +386,67 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
       evento_id: row.evento_id,
       lote_id: row.lote_id,
       criado_em: new Date(row.criado_em).toISOString(),
+      cupom_id: row.cupom_id,
+      valor_original_centavos: row.valor_original_centavos === null
+        ? null
+        : Number(row.valor_original_centavos),
+      valor_desconto_centavos: row.valor_desconto_centavos === null
+        ? null
+        : Number(row.valor_desconto_centavos),
+      valor_final_centavos: row.valor_final_centavos === null
+        ? null
+        : Number(row.valor_final_centavos),
     });
+  }
+
+  private async reservarUsoCupom(
+    client: PoolClient,
+    cupom_id: string | null | undefined,
+    evento_id: string,
+    referencia_tipo: "INSCRICAO" | "FILA_ESPERA",
+    referencia_id: string,
+  ): Promise<boolean> {
+    if (!cupom_id) return true;
+
+    const cupom = await client.query<{ limite_usos: number }>(
+      `SELECT limite_usos FROM cupons
+       WHERE id = $1 AND evento_id = $2 FOR UPDATE`,
+      [cupom_id, evento_id],
+    );
+    if (!cupom.rows[0]) return false;
+
+    const usos = await client.query<{ quantidade: string }>(
+      `SELECT COUNT(*)::text AS quantidade FROM cupom_usos
+       WHERE cupom_id = $1 AND estado IN ('RESERVADO', 'CONFIRMADO')`,
+      [cupom_id],
+    );
+    if (Number(usos.rows[0]?.quantidade ?? 0) >= cupom.rows[0].limite_usos) {
+      return false;
+    }
+
+    await client.query(
+      `INSERT INTO cupom_usos (
+         id, cupom_id, referencia_tipo, referencia_id, estado, criado_em
+       ) VALUES ($1, $2, $3, $4, 'RESERVADO', clock_timestamp())`,
+      [crypto.randomUUID(), cupom_id, referencia_tipo, referencia_id],
+    );
+    return true;
+  }
+
+  private precoDaEntrada(entrada: FilaEsperaRow): PrecoInscricao | undefined {
+    if (
+      entrada.valor_original_centavos === null
+      || entrada.valor_desconto_centavos === null
+      || entrada.valor_final_centavos === null
+    ) {
+      return undefined;
+    }
+
+    return {
+      cupom_id: entrada.cupom_id,
+      valor_original_centavos: Number(entrada.valor_original_centavos),
+      valor_desconto_centavos: Number(entrada.valor_desconto_centavos),
+      valor_final_centavos: Number(entrada.valor_final_centavos),
+    };
   }
 }

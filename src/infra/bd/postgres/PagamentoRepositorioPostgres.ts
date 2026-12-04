@@ -188,6 +188,19 @@ export class PagamentoRepositorioPostgres implements PagamentoRepositorio {
       if (confirmacao.rowCount === 0) {
         throw new PagamentoInvalidoError("A reserva expirou antes do processamento da confirmação");
       }
+      if (inscricaoProps.cupom_id) {
+        const usoCupom = await client.query(
+          `UPDATE cupom_usos SET estado = 'CONFIRMADO'
+           WHERE referencia_tipo = 'INSCRICAO' AND referencia_id = $1
+             AND cupom_id = $2 AND estado = 'RESERVADO'`,
+          [inscricaoProps.id, inscricaoProps.cupom_id],
+        );
+        if (usoCupom.rowCount !== 1) {
+          throw new PagamentoInvalidoError(
+            `Uso do cupom da inscrição ${inscricaoProps.id} não foi encontrado`,
+          );
+        }
+      }
       await client.query(
         `UPDATE pagamentos
          SET estado = $1, atualizado_em = $2, pago_em = $3

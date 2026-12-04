@@ -10,6 +10,14 @@ import { InscricaoEstadoAlteradoError } from "../src/dominio/erros/InscricaoEsta
 import { FilaEsperaRepositorioPostgres } from "../src/infra/bd/postgres/FilaEsperaRepositorioPostgres";
 import { InscricaoRepositorioPostgres } from "../src/infra/bd/postgres/InscricaoRepositorioPostgres";
 import { PagamentoRepositorioPostgres } from "../src/infra/bd/postgres/PagamentoRepositorioPostgres";
+import { Cupom } from "../src/dominio/entidades/Cupom";
+import { CupomRepositorioPostgres } from "../src/infra/bd/postgres/CupomRepositorioPostgres";
+import { Evento } from "../src/dominio/entidades/Evento";
+import { Subsessao, TipoSubsessao } from "../src/dominio/entidades/Subsessao";
+import { EventoRepositorioPostgres } from "../src/infra/bd/postgres/EventoRepositorioPostgres";
+import { SubsessaoRepositorioPostgres } from "../src/infra/bd/postgres/SubsessaoRepositorioPostgres";
+import { ParticipacaoSubsessao } from "../src/dominio/entidades/ParticipacaoSubsessao";
+import { ParticipacaoSubsessaoRepositorioPostgres } from "../src/infra/bd/postgres/ParticipacaoSubsessaoRepositorioPostgres";
 
 describe("Integração PostgreSQL", () => {
   after(async () => {
@@ -33,6 +41,151 @@ describe("Integração PostgreSQL", () => {
     assert.strictEqual(encontrado?.cpf, "99988877766");
 
     await repo.deletar(usuario.id);
+  });
+
+  it("persiste subsessões vinculadas ao evento e lista por horário", async () => {
+    const eventos = new EventoRepositorioPostgres();
+    const subsessoes = new SubsessaoRepositorioPostgres();
+    const evento = Evento.create(
+      "Evento com subsessões",
+      "Teste de persistência",
+      "2030-01-01T00:00:00.000Z",
+      "2030-12-31T23:59:59.000Z",
+      4,
+    );
+
+    try {
+      await eventos.salvar(evento);
+      await subsessoes.salvar(Subsessao.create(
+        evento.id,
+        "Segunda sessão",
+        "Sessão posterior",
+        TipoSubsessao.WORKSHOP,
+        "2030-05-10T12:00:00.000Z",
+        "2030-05-10T13:00:00.000Z",
+        evento.data_hora_inicio,
+        evento.data_hora_fim,
+      ));
+      await subsessoes.salvar(Subsessao.create(
+        evento.id,
+        "Primeira sessão",
+        "Sessão anterior",
+        TipoSubsessao.PALESTRA,
+        "2030-05-10T10:00:00.000Z",
+        "2030-05-10T11:00:00.000Z",
+        evento.data_hora_inicio,
+        evento.data_hora_fim,
+      ));
+
+      const resultado = await subsessoes.listarPorEvento(evento.id);
+      assert.deepEqual(resultado.map(({ titulo }) => titulo), [
+        "Primeira sessão",
+        "Segunda sessão",
+      ]);
+      assert.ok(resultado.every(({ evento_id }) => evento_id === evento.id));
+    } finally {
+      await conexaoPostgres.query("DELETE FROM eventos WHERE id = $1", [evento.id]);
+    }
+  });
+
+  it("impede inscrições simultâneas em subsessões sobrepostas no PostgreSQL", async () => {
+    const usuarios = new UsuarioRepositorioPostgres();
+    const inscricoes = new InscricaoRepositorioPostgres();
+    const eventos = new EventoRepositorioPostgres();
+    const subsessoes = new SubsessaoRepositorioPostgres();
+    const participacoes = new ParticipacaoSubsessaoRepositorioPostgres();
+    const evento = Evento.create(
+      "Conflito de subsessões",
+      "Teste de conflito de horários",
+      "2030-01-01T00:00:00.000Z",
+      "2030-12-31T23:59:59.000Z",
+      2,
+    );
+    const usuario = Usuario.create(
+      "12345678909",
+      "Teste conflito",
+      `${evento.id}@example.test`,
+    );
+    const loteId = crypto.randomUUID();
+    const reservadoEm = new Date(Date.now() - 30_000);
+    const inscricao = Inscricao.create(
+      usuario.id,
+      evento.id,
+      loteId,
+      reservadoEm,
+    );
+    inscricao.confirmarPagamento(new Date(reservadoEm.getTime() + 1_000));
+    const sessaoA = Subsessao.create(
+      evento.id,
+      "Sessão A",
+      "Primeira sessão",
+      TipoSubsessao.PALESTRA,
+      "2030-05-10T10:00:00.000Z",
+      "2030-05-10T11:00:00.000Z",
+      evento.data_hora_inicio,
+      evento.data_hora_fim,
+    );
+    const sessaoB = Subsessao.create(
+      evento.id,
+      "Sessão B",
+      "Sessão sobreposta",
+      TipoSubsessao.WORKSHOP,
+      "2030-05-10T10:30:00.000Z",
+      "2030-05-10T11:30:00.000Z",
+      evento.data_hora_inicio,
+      evento.data_hora_fim,
+    );
+    const sessaoAdjacente = Subsessao.create(
+      evento.id,
+      "Sessão C",
+      "Sessão consecutiva",
+      TipoSubsessao.WORKSHOP,
+      "2030-05-10T11:30:00.000Z",
+      "2030-05-10T12:30:00.000Z",
+      evento.data_hora_inicio,
+      evento.data_hora_fim,
+    );
+
+    try {
+      await usuarios.salvar(usuario);
+      await eventos.salvar(evento);
+      await conexaoPostgres.query(
+        `INSERT INTO lotes (
+          id, evento_id, nome, preco, quantidade_total,
+          data_hora_inicio_venda, data_hora_fim_venda, criado_em
+        ) VALUES ($1, $2, 'Lote de teste', 10, 1, $3, $3::timestamptz + interval '1 day', $3)`,
+        [loteId, evento.id, reservadoEm],
+      );
+      await inscricoes.salvar(inscricao);
+      await subsessoes.salvar(sessaoA);
+      await subsessoes.salvar(sessaoB);
+      await subsessoes.salvar(sessaoAdjacente);
+
+      const criarParticipacao = (sessao: Subsessao) => ParticipacaoSubsessao.create(
+        usuario.id,
+        evento.id,
+        sessao.id,
+      );
+      const tentativasConcorrentes = await Promise.all([
+        participacoes.inscreverAtomica(criarParticipacao(sessaoA)),
+        participacoes.inscreverAtomica(criarParticipacao(sessaoB)),
+      ]);
+      assert.deepEqual(tentativasConcorrentes.sort(), [
+        "CONFLITO_HORARIO",
+        "REGISTRADA",
+      ]);
+      assert.equal(
+        await participacoes.inscreverAtomica(criarParticipacao(sessaoAdjacente)),
+        "REGISTRADA",
+      );
+      assert.equal(
+        (await inscricoes.buscarPorId(inscricao.id))?.estado,
+        EstadoInscricao.CONFIRMADA,
+      );
+    } finally {
+      await conexaoPostgres.query("DELETE FROM eventos WHERE id = $1", [evento.id]);
+      await conexaoPostgres.query("DELETE FROM usuarios WHERE id = $1", [usuario.id]);
+    }
   });
 
   it("serializa reservas pelo CPF normalizado e rejeita transições fora do prazo", async () => {
@@ -112,6 +265,94 @@ describe("Integração PostgreSQL", () => {
     } finally {
       await conexaoPostgres.query("DELETE FROM eventos WHERE id = $1", [eventoId]);
       await conexaoPostgres.query("DELETE FROM usuarios WHERE id = ANY($1::varchar[])", [[usuario.id, usuarioLegado.id]]);
+    }
+  });
+
+  it("reserva e libera usos de cupom junto com inscrições no PostgreSQL", async () => {
+    const usuarios = new UsuarioRepositorioPostgres();
+    const fila = new FilaEsperaRepositorioPostgres();
+    const inscricoes = new InscricaoRepositorioPostgres();
+    const cupons = new CupomRepositorioPostgres();
+    const eventoId = crypto.randomUUID();
+    const loteId = crypto.randomUUID();
+    const cpf1 = String(randomInt(10_000_000_000, 100_000_000_000));
+    const cpf2 = String(randomInt(10_000_000_000, 100_000_000_000));
+    const usuario1 = Usuario.create(cpf1, "Cupom Postgres 1", `${eventoId}-1@example.test`);
+    const usuario2 = Usuario.create(cpf2, "Cupom Postgres 2", `${eventoId}-2@example.test`);
+    const agora = new Date();
+    const preco = {
+      cupom_id: "",
+      valor_original_centavos: 5000,
+      valor_desconto_centavos: 1000,
+      valor_final_centavos: 4000,
+    };
+
+    try {
+      await usuarios.salvar(usuario1);
+      await usuarios.salvar(usuario2);
+      await conexaoPostgres.query(
+        `INSERT INTO eventos (
+          id, titulo, data_hora_inicio, data_hora_fim, limite_ingressos_cpf, estado, criado_em
+        ) VALUES ($1, 'Cupom Postgres', $2, $2::timestamptz + interval '1 day', 2, 'PUBLICADO', $2)`,
+        [eventoId, agora],
+      );
+      await conexaoPostgres.query(
+        `INSERT INTO lotes (
+          id, evento_id, nome, preco, quantidade_total,
+          data_hora_inicio_venda, data_hora_fim_venda, criado_em
+        ) VALUES ($1, $2, 'Lote Cupom', 50, 2, $3, $3::timestamptz + interval '1 hour', $3)`,
+        [loteId, eventoId, agora],
+      );
+      const cupom = Cupom.create(eventoId, `PG${eventoId.replace(/-/g, "").slice(0, 8)}`, 20, 1, agora);
+      await cupons.salvar(cupom);
+      preco.cupom_id = cupom.id;
+
+      const primeiroResultado = await fila.reservarAtomica({
+        usuario_id: usuario1.id,
+        evento_id: eventoId,
+        lote_id: loteId,
+        cpf: usuario1.cpf,
+        quantidade_total: 2,
+        limite_ingressos_cpf: 2,
+        reservado_em: agora,
+        preco,
+      });
+      if (primeiroResultado.tipo !== "RESERVA") {
+        assert.fail(`Esperava RESERVA, recebeu ${primeiroResultado.tipo}`);
+      }
+      assert.equal(primeiroResultado.inscricao.valor_final_centavos, 4000);
+
+      const segundoResultado = await fila.reservarAtomica({
+        usuario_id: usuario2.id,
+        evento_id: eventoId,
+        lote_id: loteId,
+        cpf: usuario2.cpf,
+        quantidade_total: 2,
+        limite_ingressos_cpf: 2,
+        reservado_em: agora,
+        preco,
+      });
+      assert.equal(segundoResultado.tipo, "CUPOM_SEM_USOS");
+
+      primeiroResultado.inscricao.cancelar();
+      await inscricoes.atualizar(primeiroResultado.inscricao, EstadoInscricao.PENDENTE);
+      const depoisDeLiberar = await fila.reservarAtomica({
+        usuario_id: usuario2.id,
+        evento_id: eventoId,
+        lote_id: loteId,
+        cpf: usuario2.cpf,
+        quantidade_total: 2,
+        limite_ingressos_cpf: 2,
+        reservado_em: agora,
+        preco,
+      });
+      assert.equal(depoisDeLiberar.tipo, "RESERVA");
+    } finally {
+      await conexaoPostgres.query("DELETE FROM eventos WHERE id = $1", [eventoId]);
+      await conexaoPostgres.query(
+        "DELETE FROM usuarios WHERE id = ANY($1::varchar[])",
+        [[usuario1.id, usuario2.id]],
+      );
     }
   });
 });

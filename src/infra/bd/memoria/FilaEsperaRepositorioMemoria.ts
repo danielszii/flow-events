@@ -8,11 +8,15 @@ import {
 } from "../../../dominio/repositorios/FilaEsperaRepositorio";
 import { InscricaoRepositorio } from "../../../dominio/repositorios/InscricaoRepositorio";
 import { Inscricao } from "../../../dominio/entidades/Inscricao";
+import { CupomRepositorio } from "../../../dominio/repositorios/CupomRepositorio";
 
 export class FilaEsperaRepositorioMemoria implements FilaEsperaRepositorio {
   private readonly entradas = new Map<string, FilaEspera>();
 
-  constructor(private readonly inscricaoRepositorio?: InscricaoRepositorio) {}
+  constructor(
+    private readonly inscricaoRepositorio?: InscricaoRepositorio,
+    private readonly cupomRepositorio?: CupomRepositorio,
+  ) {}
 
   public async buscarPorUsuarioELote(usuario_id: string, lote_id: string): Promise<FilaEspera | null> {
     return [...this.entradas.values()].find((entrada) => (
@@ -23,7 +27,10 @@ export class FilaEsperaRepositorioMemoria implements FilaEsperaRepositorio {
   public async listarPorLoteEmOrdemDeEntrada(lote_id: string): Promise<FilaEspera[]> {
     return [...this.entradas.values()]
       .filter((entrada) => entrada.lote_id === lote_id)
-      .sort((a, b) => Date.parse(a.criado_em) - Date.parse(b.criado_em));
+      .sort((a, b) => (
+        Date.parse(a.criado_em) - Date.parse(b.criado_em)
+        || a.id.localeCompare(b.id)
+      ));
   }
 
   public async salvar(entrada: FilaEspera): Promise<void> {
@@ -35,9 +42,17 @@ export class FilaEsperaRepositorioMemoria implements FilaEsperaRepositorio {
   }
 
   public async remover(id: string): Promise<void> {
-    if (!this.entradas.delete(id)) {
+    const entrada = this.entradas.get(id);
+    if (!entrada) {
       throw new Error(`Entrada de fila ${id} não encontrada`);
     }
+    if (entrada.cupom_id) {
+      if (!this.cupomRepositorio) {
+        throw new Error("Repositório de cupons é obrigatório para remover uma entrada com cupom");
+      }
+      await this.cupomRepositorio.liberarUso("FILA_ESPERA", id);
+    }
+    this.entradas.delete(id);
   }
 
   public async reservarAtomica(input: ReservaAtomicaInput): Promise<ReservaAtomicaResultado> {
@@ -57,13 +72,26 @@ export class FilaEsperaRepositorioMemoria implements FilaEsperaRepositorio {
         if (cpfAtivo >= input.limite_ingressos_cpf) {
           return { tipo: "LIMITE_CPF_EXCEDIDO" };
         }
-        if (ocupadas >= input.quantidade_total) {
+        const filaExistente = await this.listarPorLoteEmOrdemDeEntrada(input.lote_id);
+        if (filaExistente.length > 0 || ocupadas >= input.quantidade_total) {
           const entrada = FilaEspera.create(
             input.usuario_id,
             input.evento_id,
             input.lote_id,
             input.reservado_em,
+            input.preco,
           );
+          if (input.preco?.cupom_id) {
+            if (!this.cupomRepositorio) {
+              throw new Error("Repositório de cupons é obrigatório para reservar um cupom");
+            }
+            const reservado = await this.cupomRepositorio.reservarUso(
+              input.preco.cupom_id,
+              "FILA_ESPERA",
+              entrada.id,
+            );
+            if (!reservado) return { tipo: "CUPOM_SEM_USOS" };
+          }
           await this.salvar(entrada);
           return { tipo: "FILA_ESPERA", entrada };
         }
@@ -73,7 +101,19 @@ export class FilaEsperaRepositorioMemoria implements FilaEsperaRepositorio {
           input.evento_id,
           input.lote_id,
           input.reservado_em,
+          input.preco,
         );
+        if (input.preco?.cupom_id) {
+          if (!this.cupomRepositorio) {
+            throw new Error("Repositório de cupons é obrigatório para reservar um cupom");
+          }
+          const reservado = await this.cupomRepositorio.reservarUso(
+            input.preco.cupom_id,
+            "INSCRICAO",
+            inscricao.id,
+          );
+          if (!reservado) return { tipo: "CUPOM_SEM_USOS" };
+        }
         await this.inscricaoRepositorio.salvar(inscricao);
         return { tipo: "RESERVA", inscricao };
       }
@@ -83,14 +123,27 @@ export class FilaEsperaRepositorioMemoria implements FilaEsperaRepositorio {
         input.evento_id,
         input.lote_id,
         input.reservado_em,
+        input.preco,
       );
+      if (input.preco?.cupom_id) {
+        if (!this.cupomRepositorio) {
+          throw new Error("Repositório de cupons é obrigatório para reservar um cupom");
+        }
+        const reservado = await this.cupomRepositorio.reservarUso(
+          input.preco.cupom_id,
+          "FILA_ESPERA",
+          entrada.id,
+        );
+        if (!reservado) return { tipo: "CUPOM_SEM_USOS" };
+      }
       await this.salvar(entrada);
       return { tipo: "FILA_ESPERA", entrada };
   }
 
   public async promoverAtomica(input: PromocaoAtomicaInput): Promise<PromocaoAtomicaResultado> {
-    const entrada = [...this.entradas.values()].find((item) => item.id === input.entrada_id);
-    if (!entrada) {
+    const entrada = await this.listarPorLoteEmOrdemDeEntrada(input.lote_id);
+    const primeiraEntrada = entrada[0];
+    if (!primeiraEntrada || primeiraEntrada.id !== input.entrada_id) {
       return null;
     }
 
@@ -114,9 +167,22 @@ export class FilaEsperaRepositorioMemoria implements FilaEsperaRepositorio {
         input.evento_id,
         input.lote_id,
         input.reservado_em,
+        this.precoDaEntrada(primeiraEntrada),
       );
+      if (primeiraEntrada.cupom_id) {
+        if (!this.cupomRepositorio) {
+          throw new Error("Repositório de cupons é obrigatório para promover um cupom");
+        }
+        const transferido = await this.cupomRepositorio.transferirUsoParaInscricao(
+          primeiraEntrada.id,
+          inscricao.id,
+        );
+        if (!transferido) {
+          throw new Error(`Uso do cupom da entrada ${primeiraEntrada.id} não foi encontrado`);
+        }
+      }
       await this.inscricaoRepositorio.salvar(inscricao);
-      await this.remover(entrada.id);
+      await this.remover(primeiraEntrada.id);
       return inscricao;
     }
 
@@ -125,8 +191,38 @@ export class FilaEsperaRepositorioMemoria implements FilaEsperaRepositorio {
       input.evento_id,
       input.lote_id,
       input.reservado_em,
+      this.precoDaEntrada(primeiraEntrada),
     );
-    await this.remover(entrada.id);
+    if (primeiraEntrada.cupom_id) {
+      if (!this.cupomRepositorio) {
+        throw new Error("Repositório de cupons é obrigatório para promover um cupom");
+      }
+      const transferido = await this.cupomRepositorio.transferirUsoParaInscricao(
+        primeiraEntrada.id,
+        inscricao.id,
+      );
+      if (!transferido) {
+        throw new Error(`Uso do cupom da entrada ${primeiraEntrada.id} não foi encontrado`);
+      }
+    }
+    await this.remover(primeiraEntrada.id);
     return inscricao;
+  }
+
+  private precoDaEntrada(entrada: FilaEspera) {
+    if (
+      entrada.valor_original_centavos === null
+      || entrada.valor_desconto_centavos === null
+      || entrada.valor_final_centavos === null
+    ) {
+      return undefined;
+    }
+
+    return {
+      cupom_id: entrada.cupom_id,
+      valor_original_centavos: entrada.valor_original_centavos,
+      valor_desconto_centavos: entrada.valor_desconto_centavos,
+      valor_final_centavos: entrada.valor_final_centavos,
+    };
   }
 }

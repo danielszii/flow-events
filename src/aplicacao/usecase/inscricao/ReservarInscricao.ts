@@ -11,6 +11,8 @@ import {
   ReservarInscricaoOutputDTO,
 } from "../../dto/inscricao/ReservarInscricaoDTO";
 import { UseCase } from "../UseCase";
+import { CupomRepositorio } from "../../../dominio/repositorios/CupomRepositorio";
+import { PrecoInscricao } from "../../../dominio/entidades/Inscricao";
 
 export class ReservarInscricao implements UseCase<ReservarInscricaoInputDTO, ReservarInscricaoOutputDTO> {
   constructor(
@@ -21,6 +23,7 @@ export class ReservarInscricao implements UseCase<ReservarInscricaoInputDTO, Res
     private readonly filaEsperaRepositorio: FilaEsperaRepositorio,
     private readonly promotorFilaEspera: PromotorFilaEspera,
     private readonly obterAgora: () => Date = () => new Date(),
+    private readonly cupomRepositorio?: CupomRepositorio,
   ) { }
 
   public async execute(input: ReservarInscricaoInputDTO): Promise<ReservarInscricaoOutputDTO> {
@@ -79,6 +82,44 @@ export class ReservarInscricao implements UseCase<ReservarInscricaoInputDTO, Res
       );
     }
 
+    const precoOriginalCentavos = Math.round(lote.preco * 100);
+    if (!Number.isSafeInteger(precoOriginalCentavos) || precoOriginalCentavos < 0) {
+      throw new Error(`Preço inválido para criar inscrição do lote ${lote.id}`);
+    }
+
+    let cupomId: string | null = null;
+    let percentualDesconto = 0;
+    if (input.cupom_codigo !== undefined) {
+      if (typeof input.cupom_codigo !== "string" || !input.cupom_codigo.trim()) {
+        throw new ReservaInscricaoError("CUPOM_INVALIDO", "Código de cupom inválido");
+      }
+      if (!this.cupomRepositorio) {
+        throw new Error("Repositório de cupons não foi configurado");
+      }
+      const cupom = await this.cupomRepositorio.buscarPorEventoECodigo(
+        evento.id,
+        input.cupom_codigo,
+      );
+      if (!cupom) {
+        throw new ReservaInscricaoError(
+          "CUPOM_INVALIDO",
+          "Cupom inválido para este evento",
+        );
+      }
+      cupomId = cupom.id;
+      percentualDesconto = cupom.percentual_desconto;
+    }
+
+    const valorDescontoCentavos = Math.round(
+      precoOriginalCentavos * percentualDesconto / 100,
+    );
+    const preco: PrecoInscricao = {
+      cupom_id: cupomId,
+      valor_original_centavos: precoOriginalCentavos,
+      valor_desconto_centavos: valorDescontoCentavos,
+      valor_final_centavos: precoOriginalCentavos - valorDescontoCentavos,
+    };
+
     const [inscricoesDoLote, inscricoesDoCpf] = await Promise.all([
       this.inscricaoRepositorio.listarPorLote(lote.id),
       this.inscricaoRepositorio.listarPorCpfEEvento(usuario.cpf, evento.id),
@@ -111,6 +152,10 @@ export class ReservarInscricao implements UseCase<ReservarInscricaoInputDTO, Res
           id: promovida.id,
           estado: promovida.estado,
           expira_em: promovida.expira_em,
+          valor_original_centavos: promovida.valor_original_centavos
+            ?? precoOriginalCentavos,
+          valor_desconto_centavos: promovida.valor_desconto_centavos ?? 0,
+          valor_final_centavos: promovida.valor_final_centavos ?? precoOriginalCentavos,
         };
       }
     }
@@ -123,6 +168,7 @@ export class ReservarInscricao implements UseCase<ReservarInscricaoInputDTO, Res
       quantidade_total: lote.quantidade_total,
       limite_ingressos_cpf: evento.limite_ingressos_cpf,
       reservado_em: agora,
+      preco,
     });
 
     if (resultado.tipo === "JA_NA_FILA") {
@@ -137,12 +183,23 @@ export class ReservarInscricao implements UseCase<ReservarInscricaoInputDTO, Res
         "O limite de ingressos por CPF para este evento foi atingido",
       );
     }
+    if (resultado.tipo === "CUPOM_SEM_USOS") {
+      throw new ReservaInscricaoError(
+        "CUPOM_SEM_USOS",
+        "O limite de usos deste cupom foi atingido",
+      );
+    }
     if (resultado.tipo === "FILA_ESPERA") {
       return {
         tipo: "FILA_ESPERA",
         id: resultado.entrada.id,
         estado: "AGUARDANDO",
         criado_em: resultado.entrada.criado_em,
+        valor_original_centavos: resultado.entrada.valor_original_centavos
+          ?? precoOriginalCentavos,
+        valor_desconto_centavos: resultado.entrada.valor_desconto_centavos ?? 0,
+        valor_final_centavos: resultado.entrada.valor_final_centavos
+          ?? preco.valor_final_centavos,
       };
     }
 
@@ -151,6 +208,11 @@ export class ReservarInscricao implements UseCase<ReservarInscricaoInputDTO, Res
       id: resultado.inscricao.id,
       estado: resultado.inscricao.estado,
       expira_em: resultado.inscricao.expira_em,
+      valor_original_centavos: resultado.inscricao.valor_original_centavos
+        ?? precoOriginalCentavos,
+      valor_desconto_centavos: resultado.inscricao.valor_desconto_centavos ?? 0,
+      valor_final_centavos: resultado.inscricao.valor_final_centavos
+        ?? preco.valor_final_centavos,
     };
   }
 

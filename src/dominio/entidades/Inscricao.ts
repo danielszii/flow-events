@@ -18,6 +18,17 @@ export type InscricaoProps = {
   expira_em: string;
   confirmado_em: string | null;
   criado_em: string;
+  cupom_id?: string | null;
+  valor_original_centavos?: number | null;
+  valor_desconto_centavos?: number | null;
+  valor_final_centavos?: number | null;
+}
+
+export type PrecoInscricao = {
+  cupom_id: string | null;
+  valor_original_centavos: number;
+  valor_desconto_centavos: number;
+  valor_final_centavos: number;
 }
 
 const DURACAO_RESERVA_MS = 10 * 60 * 1000;
@@ -30,6 +41,7 @@ export class Inscricao {
     evento_id: string,
     lote_id: string,
     reservadoEm: Date = new Date(),
+    preco?: PrecoInscricao,
   ): Inscricao {
     if (!usuario_id || !usuario_id.trim()) {
       throw new InscricaoInvalidaError("ID do usuário é obrigatório");
@@ -43,6 +55,7 @@ export class Inscricao {
     if (Number.isNaN(reservadoEm.getTime())) {
       throw new InscricaoInvalidaError("Data da reserva inválida");
     }
+    this.validarPreco(preco);
 
     const reservadoEmIso = reservadoEm.toISOString();
 
@@ -56,6 +69,10 @@ export class Inscricao {
       expira_em: new Date(reservadoEm.getTime() + DURACAO_RESERVA_MS).toISOString(),
       confirmado_em: null,
       criado_em: reservadoEmIso,
+      cupom_id: preco?.cupom_id ?? null,
+      valor_original_centavos: preco?.valor_original_centavos ?? null,
+      valor_desconto_centavos: preco?.valor_desconto_centavos ?? null,
+      valor_final_centavos: preco?.valor_final_centavos ?? null,
     });
   }
 
@@ -101,6 +118,22 @@ export class Inscricao {
 
   public get criado_em() {
     return this.props.criado_em;
+  }
+
+  public get cupom_id() {
+    return this.props.cupom_id ?? null;
+  }
+
+  public get valor_original_centavos() {
+    return this.props.valor_original_centavos ?? null;
+  }
+
+  public get valor_desconto_centavos() {
+    return this.props.valor_desconto_centavos ?? null;
+  }
+
+  public get valor_final_centavos() {
+    return this.props.valor_final_centavos ?? null;
   }
 
   public confirmarPagamento(confirmadoEm: Date = new Date()): void {
@@ -167,6 +200,25 @@ export class Inscricao {
   private validarData(data: Date): void {
     if (Number.isNaN(data.getTime())) {
       throw new InscricaoInvalidaError("Data inválida");
+    }
+  }
+
+  private static validarPreco(preco?: PrecoInscricao): void {
+    if (!preco) return;
+
+    const valores = [
+      preco.valor_original_centavos,
+      preco.valor_desconto_centavos,
+      preco.valor_final_centavos,
+    ];
+    if (
+      valores.some((valor) => !Number.isSafeInteger(valor) || valor < 0)
+      || preco.valor_desconto_centavos > preco.valor_original_centavos
+      || preco.valor_final_centavos
+        !== preco.valor_original_centavos - preco.valor_desconto_centavos
+      || (preco.cupom_id !== null && !preco.cupom_id.trim())
+    ) {
+      throw new InscricaoInvalidaError("Valores de preço da inscrição inválidos");
     }
   }
 }

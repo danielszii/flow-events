@@ -37,7 +37,8 @@ export class IniciarPagamentoReserva implements PagamentoReserva {
       throw new Error(`Lote com ID ${inscricao.lote_id} não encontrado`);
     }
 
-    if (lote.preco === 0) {
+    const valorFinalCentavos = inscricao.valor_final_centavos ?? Math.round(lote.preco * 100);
+    if (valorFinalCentavos === 0) {
       if (inscricao.estado === EstadoInscricao.PENDENTE) {
         await this.confirmarInscricao.execute({ id: inscricaoId });
         return { inscricao_estado: EstadoInscricao.CONFIRMADA, pagamento: null };

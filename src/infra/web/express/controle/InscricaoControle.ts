@@ -10,6 +10,7 @@ import { CriarPagamentoError } from "../../../../aplicacao/erros/CriarPagamentoE
 
 const reservarInscricaoSchema = z.object({
   usuario_id: z.string().trim().min(1),
+  cupom_codigo: z.string().trim().min(1).optional(),
 });
 
 const errosNaoEncontrados = new Set([
@@ -46,6 +47,7 @@ export class InscricaoControle {
         usuario_id: parsedBody.data.usuario_id,
         evento_id: eventoId,
         lote_id: loteId,
+        cupom_codigo: parsedBody.data.cupom_codigo,
       });
 
       const aguardandoFila = reserva.tipo === "FILA_ESPERA";
@@ -70,7 +72,9 @@ export class InscricaoControle {
       });
     } catch (error) {
       if (error instanceof ReservaInscricaoError) {
-        const status = errosNaoEncontrados.has(error.codigo) ? 404 : 409;
+        const status = error.codigo === "CUPOM_INVALIDO"
+          ? 400
+          : errosNaoEncontrados.has(error.codigo) ? 404 : 409;
         res.status(status).json({ error: error.message, code: error.codigo });
         return;
       }

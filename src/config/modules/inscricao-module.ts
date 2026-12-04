@@ -18,6 +18,7 @@ import { PagamentoWebhookControle } from "../../infra/web/express/controle/Pagam
 import { PagamentoControle } from "../../infra/web/express/controle/PagamentoControle";
 import { AgendadorExpiracaoInscricoes } from "../../infra/worker/AgendadorExpiracaoInscricoes";
 import { IniciarPagamentoReserva } from "../../aplicacao/usecase/inscricao/IniciarPagamentoReserva";
+import { CupomRepositorioPostgres } from "../../infra/bd/postgres/CupomRepositorioPostgres";
 
 const usuarioRepositorio = new UsuarioRepositorioPostgres();
 const eventoRepositorio = new EventoRepositorioPostgres();
@@ -25,6 +26,7 @@ const loteRepositorio = new LoteRepositorioPostgres();
 const inscricaoRepositorio = new InscricaoRepositorioPostgres();
 const filaEsperaRepositorio = new FilaEsperaRepositorioPostgres();
 const pagamentoRepositorio = new PagamentoRepositorioPostgres();
+const cupomRepositorio = new CupomRepositorioPostgres();
 const segredoWebhookPagamento = process.env.PAYMENT_SIMULATOR_WEBHOOK_SECRET;
 const gatewayPagamento = new GatewayPagamentoSimulado(segredoWebhookPagamento);
 
@@ -58,6 +60,8 @@ const reservarInscricao = new ReservarInscricao(
   inscricaoRepositorio,
   filaEsperaRepositorio,
   promoverFilaEspera,
+  undefined,
+  cupomRepositorio,
 );
 
 export const processarNotificacaoPagamento = new ProcessarNotificacaoPagamento(

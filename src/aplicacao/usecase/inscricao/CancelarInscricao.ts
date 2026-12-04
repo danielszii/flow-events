@@ -25,14 +25,11 @@ export class CancelarInscricao implements UseCase<CancelarInscricaoInputDTO, Can
     if (Number.isNaN(agora.getTime())) {
       throw new Error("Relógio retornou uma data inválida");
     }
-    const liberouVaga = inscricao.ocupaVagaEm(agora);
 
     const estadoAnterior = inscricao.estado;
     inscricao.cancelar();
     await this.inscricaoRepositorio.atualizar(inscricao, estadoAnterior);
-    const promovida = liberouVaga
-      ? await this.promotorFilaEspera.execute({ lote_id: inscricao.lote_id })
-      : null;
+    const promovida = await this.promotorFilaEspera.execute({ lote_id: inscricao.lote_id });
 
     return {
       id: inscricao.id,

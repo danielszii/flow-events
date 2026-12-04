@@ -57,43 +57,42 @@ export class PromoverFilaEspera implements PromotorFilaEspera {
       throw new Error(`Evento com ID ${lote.evento_id} não encontrado ao promover fila`);
     }
 
-    for (const entrada of entradas) {
-      if (entrada.evento_id !== evento.id) {
-        throw new Error(`Entrada ${entrada.id} da fila não corresponde ao evento do lote`);
-      }
-
-      const usuario = await this.usuarioRepositorio.buscarPorId(entrada.usuario_id);
-      if (!usuario) {
-        throw new Error(`Usuário com ID ${entrada.usuario_id} não encontrado ao promover fila`);
-      }
-
-      const inscricoesDoCpf = await this.inscricaoRepositorio.listarPorCpfEEvento(
-        usuario.cpf,
-        evento.id,
-      );
-      const ingressosAtivosDoCpf = inscricoesDoCpf
-        .filter((inscricao) => inscricao.ocupaVagaEm(agora)).length;
-      if (ingressosAtivosDoCpf >= evento.limite_ingressos_cpf) {
-        continue;
-      }
-
-      const inscricaoPromovida = await this.filaEsperaRepositorio.promoverAtomica({
-        entrada_id: entrada.id,
-        usuario_id: usuario.id,
-        evento_id: evento.id,
-        lote_id: lote.id,
-        cpf: usuario.cpf,
-        quantidade_total: lote.quantidade_total,
-        limite_ingressos_cpf: evento.limite_ingressos_cpf,
-        reservado_em: agora,
-      });
-      if (inscricaoPromovida) {
-        await this.pagamentoReserva.execute({ inscricao_id: inscricaoPromovida.id });
-        return await this.inscricaoRepositorio.buscarPorId(inscricaoPromovida.id)
-          ?? inscricaoPromovida;
-      }
+    const entrada = entradas[0];
+    if (entrada.evento_id !== evento.id) {
+      throw new Error(`Entrada ${entrada.id} da fila não corresponde ao evento do lote`);
     }
 
-    return null;
+    const usuario = await this.usuarioRepositorio.buscarPorId(entrada.usuario_id);
+    if (!usuario) {
+      throw new Error(`Usuário com ID ${entrada.usuario_id} não encontrado ao promover fila`);
+    }
+
+    const inscricoesDoCpf = await this.inscricaoRepositorio.listarPorCpfEEvento(
+      usuario.cpf,
+      evento.id,
+    );
+    const ingressosAtivosDoCpf = inscricoesDoCpf
+      .filter((inscricao) => inscricao.ocupaVagaEm(agora)).length;
+    if (ingressosAtivosDoCpf >= evento.limite_ingressos_cpf) {
+      return null;
+    }
+
+    const inscricaoPromovida = await this.filaEsperaRepositorio.promoverAtomica({
+      entrada_id: entrada.id,
+      usuario_id: usuario.id,
+      evento_id: evento.id,
+      lote_id: lote.id,
+      cpf: usuario.cpf,
+      quantidade_total: lote.quantidade_total,
+      limite_ingressos_cpf: evento.limite_ingressos_cpf,
+      reservado_em: agora,
+    });
+    if (!inscricaoPromovida) {
+      return null;
+    }
+
+    await this.pagamentoReserva.execute({ inscricao_id: inscricaoPromovida.id });
+    return await this.inscricaoRepositorio.buscarPorId(inscricaoPromovida.id)
+      ?? inscricaoPromovida;
   }
 }

@@ -15,13 +15,18 @@ type InscricaoRow = {
   expira_em: Date | string;
   confirmado_em: Date | string | null;
   criado_em: Date | string;
+  cupom_id: string | null;
+  valor_original_centavos: string | number | null;
+  valor_desconto_centavos: string | number | null;
+  valor_final_centavos: string | number | null;
 };
 
 export class InscricaoRepositorioPostgres implements InscricaoRepositorio {
   public async buscarPorId(id: string): Promise<Inscricao | null> {
     const result = await conexaoPostgres.query<InscricaoRow>(
       `SELECT id, usuario_id, evento_id, lote_id, estado,
-              reservado_em, expira_em, confirmado_em, criado_em
+              reservado_em, expira_em, confirmado_em, criado_em,
+              cupom_id, valor_original_centavos, valor_desconto_centavos, valor_final_centavos
        FROM inscricoes
        WHERE id = $1
        LIMIT 1`,
@@ -35,7 +40,8 @@ export class InscricaoRepositorioPostgres implements InscricaoRepositorio {
   public async listarPorUsuario(usuario_id: string): Promise<Inscricao[]> {
     const result = await conexaoPostgres.query<InscricaoRow>(
       `SELECT id, usuario_id, evento_id, lote_id, estado,
-              reservado_em, expira_em, confirmado_em, criado_em
+              reservado_em, expira_em, confirmado_em, criado_em,
+              cupom_id, valor_original_centavos, valor_desconto_centavos, valor_final_centavos
        FROM inscricoes
        WHERE usuario_id = $1
        ORDER BY criado_em DESC`,
@@ -48,7 +54,9 @@ export class InscricaoRepositorioPostgres implements InscricaoRepositorio {
   public async listarPorCpfEEvento(cpf: string, evento_id: string): Promise<Inscricao[]> {
     const result = await conexaoPostgres.query<InscricaoRow>(
       `SELECT i.id, i.usuario_id, i.evento_id, i.lote_id, i.estado,
-              i.reservado_em, i.expira_em, i.confirmado_em, i.criado_em
+              i.reservado_em, i.expira_em, i.confirmado_em, i.criado_em,
+              i.cupom_id, i.valor_original_centavos, i.valor_desconto_centavos,
+              i.valor_final_centavos
        FROM inscricoes i
        INNER JOIN usuarios u ON u.id = i.usuario_id
        WHERE translate(u.cpf, '.- ', '') = $1 AND i.evento_id = $2`,
@@ -61,7 +69,8 @@ export class InscricaoRepositorioPostgres implements InscricaoRepositorio {
   public async listarPorLote(lote_id: string): Promise<Inscricao[]> {
     const result = await conexaoPostgres.query<InscricaoRow>(
       `SELECT id, usuario_id, evento_id, lote_id, estado,
-              reservado_em, expira_em, confirmado_em, criado_em
+              reservado_em, expira_em, confirmado_em, criado_em,
+              cupom_id, valor_original_centavos, valor_desconto_centavos, valor_final_centavos
        FROM inscricoes
        WHERE lote_id = $1`,
       [lote_id]
@@ -73,7 +82,8 @@ export class InscricaoRepositorioPostgres implements InscricaoRepositorio {
   public async listarPendentesExpiradas(ate: Date): Promise<Inscricao[]> {
     const result = await conexaoPostgres.query<InscricaoRow>(
       `SELECT id, usuario_id, evento_id, lote_id, estado,
-              reservado_em, expira_em, confirmado_em, criado_em
+              reservado_em, expira_em, confirmado_em, criado_em,
+              cupom_id, valor_original_centavos, valor_desconto_centavos, valor_final_centavos
        FROM inscricoes
        WHERE estado = $1 AND expira_em <= $2`,
       [EstadoInscricao.PENDENTE, ate.toISOString()]
@@ -88,8 +98,9 @@ export class InscricaoRepositorioPostgres implements InscricaoRepositorio {
     await conexaoPostgres.query(
       `INSERT INTO inscricoes (
         id, usuario_id, evento_id, lote_id, estado,
-        reservado_em, expira_em, confirmado_em, criado_em
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        reservado_em, expira_em, confirmado_em, criado_em,
+        cupom_id, valor_original_centavos, valor_desconto_centavos, valor_final_centavos
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
       [
         props.id,
         props.usuario_id,
@@ -100,24 +111,62 @@ export class InscricaoRepositorioPostgres implements InscricaoRepositorio {
         props.expira_em,
         props.confirmado_em,
         props.criado_em,
+        props.cupom_id ?? null,
+        props.valor_original_centavos ?? null,
+        props.valor_desconto_centavos ?? null,
+        props.valor_final_centavos ?? null,
       ]
     );
   }
 
   public async atualizar(inscricao: Inscricao, estadoAnterior?: EstadoInscricao): Promise<void> {
     const props = inscricao.toPersistence();
-    if (props.estado === EstadoInscricao.CONFIRMADA && estadoAnterior === EstadoInscricao.PENDENTE) {
+    const transicaoPendente = estadoAnterior === EstadoInscricao.PENDENTE
+      && (
+        props.estado === EstadoInscricao.CONFIRMADA
+        || props.estado === EstadoInscricao.CANCELADA
+        || props.estado === EstadoInscricao.EXPIRADA
+      );
+    if (transicaoPendente) {
       const client = await conexaoPostgres.connect();
       try {
         await client.query("BEGIN");
-        await client.query("SELECT id FROM lotes WHERE id = $1 FOR UPDATE", [props.lote_id]);
+        if (props.estado === EstadoInscricao.CONFIRMADA) {
+          await client.query("SELECT id FROM lotes WHERE id = $1 FOR UPDATE", [props.lote_id]);
+        }
         const resultado = await client.query(
           `UPDATE inscricoes SET estado = $1, confirmado_em = $2
-           WHERE id = $3 AND estado = $4 AND expira_em > clock_timestamp()`,
-          [props.estado, props.confirmado_em, props.id, estadoAnterior],
+           WHERE id = $3 AND estado = $4
+             AND ($5::boolean = FALSE OR expira_em > clock_timestamp())`,
+          [
+            props.estado,
+            props.confirmado_em,
+            props.id,
+            estadoAnterior,
+            props.estado === EstadoInscricao.CONFIRMADA,
+          ],
         );
         if (resultado.rowCount === 0) {
-          throw new InscricaoInvalidaError("A reserva mudou de estado ou expirou antes da confirmação");
+          if (props.estado === EstadoInscricao.CONFIRMADA) {
+            throw new InscricaoInvalidaError(
+              "A reserva mudou de estado ou expirou antes da confirmação",
+            );
+          }
+          throw new InscricaoEstadoAlteradoError();
+        }
+        if (props.cupom_id) {
+          const estadoUso = props.estado === EstadoInscricao.CONFIRMADA
+            ? "CONFIRMADO"
+            : "LIBERADO";
+          const uso = await client.query(
+            `UPDATE cupom_usos SET estado = $1
+             WHERE referencia_tipo = 'INSCRICAO' AND referencia_id = $2
+               AND cupom_id = $3 AND estado = 'RESERVADO'`,
+            [estadoUso, props.id, props.cupom_id],
+          );
+          if (uso.rowCount !== 1) {
+            throw new Error(`Uso do cupom da inscrição ${props.id} não foi encontrado`);
+          }
         }
         await client.query("COMMIT");
       } catch (error) {
@@ -151,6 +200,16 @@ export class InscricaoRepositorioPostgres implements InscricaoRepositorio {
       expira_em: new Date(row.expira_em).toISOString(),
       confirmado_em: row.confirmado_em ? new Date(row.confirmado_em).toISOString() : null,
       criado_em: new Date(row.criado_em).toISOString(),
+      cupom_id: row.cupom_id,
+      valor_original_centavos: row.valor_original_centavos === null
+        ? null
+        : Number(row.valor_original_centavos),
+      valor_desconto_centavos: row.valor_desconto_centavos === null
+        ? null
+        : Number(row.valor_desconto_centavos),
+      valor_final_centavos: row.valor_final_centavos === null
+        ? null
+        : Number(row.valor_final_centavos),
     });
   }
 }

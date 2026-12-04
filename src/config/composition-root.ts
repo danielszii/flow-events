@@ -1,4 +1,9 @@
-import { eventoControle } from "./modules/evento-module";
+import {
+  cupomControle,
+  eventoControle,
+  participacaoSubsessaoControle,
+  subsessaoControle,
+} from "./modules/evento-module";
 import {
   inscricaoControle,
   pagamentoControle,
@@ -9,6 +14,9 @@ import { usuarioControle } from "./modules/usuario-module";
 
 export const controllers = {
   eventoControle,
+  cupomControle,
+  subsessaoControle,
+  participacaoSubsessaoControle,
   inscricaoControle,
   pagamentoControle,
   loteControle,

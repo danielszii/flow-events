@@ -8,11 +8,13 @@ import { PromoverFilaEspera } from "../src/aplicacao/usecase/inscricao/PromoverF
 import { ConfirmarInscricao } from "../src/aplicacao/usecase/inscricao/ConfirmarInscricao";
 import { CriarPagamento } from "../src/aplicacao/usecase/inscricao/CriarPagamento";
 import { IniciarPagamentoReserva } from "../src/aplicacao/usecase/inscricao/IniciarPagamentoReserva";
+import { ProcessarNotificacaoPagamento } from "../src/aplicacao/usecase/inscricao/ProcessarNotificacaoPagamento";
 import { GatewayPagamento } from "../src/aplicacao/portas/GatewayPagamento";
 import { ReservaInscricaoError } from "../src/aplicacao/erros/ReservaInscricaoError";
 import { EstadoEvento, Evento } from "../src/dominio/entidades/Evento";
 import { Inscricao } from "../src/dominio/entidades/Inscricao";
 import { FilaEspera } from "../src/dominio/entidades/FilaEspera";
+import { Cupom } from "../src/dominio/entidades/Cupom";
 import { Lote } from "../src/dominio/entidades/Lote";
 import { Usuario } from "../src/dominio/entidades/Usuario";
 import { EventoRepositorio } from "../src/dominio/repositorios/EventoRepositorio";
@@ -22,6 +24,7 @@ import { FilaEsperaRepositorioMemoria } from "../src/infra/bd/memoria/FilaEspera
 import { LoteRepositorio } from "../src/dominio/repositorios/LoteRepositorio";
 import { UsuarioRepositorio } from "../src/dominio/repositorios/UsuarioRepositorio";
 import { PagamentoRepositorioMemoria } from "../src/infra/bd/memoria/PagamentoRepositorioMemoria";
+import { CupomRepositorioMemoria } from "../src/infra/bd/memoria/CupomRepositorioMemoria";
 import { InscricaoControle } from "../src/infra/web/express/controle/InscricaoControle";
 import { createInscricaoRoutes } from "../src/infra/web/express/routes/InscricaoRoutes";
 
@@ -51,6 +54,7 @@ function criarContexto(precoLote = 50, falharGateway = false) {
   const lotes = new Map([[lote.id, lote]]);
   const inscricoes: Inscricao[] = [];
   const entradasFila: FilaEspera[] = [];
+  const cupomRepositorio = new CupomRepositorioMemoria();
 
   const usuarioRepositorio: UsuarioRepositorio = {
     buscarPorId: async (id) => usuarios.get(id) ?? null,
@@ -72,7 +76,10 @@ function criarContexto(precoLote = 50, falharGateway = false) {
     salvar: async (value) => { lotes.set(value.id, value); },
   };
   const inscricaoRepositorio: InscricaoRepositorio = {
-    buscarPorId: async (id) => inscricoes.find((value) => value.id === id) ?? null,
+    buscarPorId: async (id) => {
+      const inscricao = inscricoes.find((value) => value.id === id);
+      return inscricao ? Inscricao.fromPersistence(inscricao.toPersistence()) : null;
+    },
     listarPorUsuario: async (usuarioId) => inscricoes.filter((value) => value.usuario_id === usuarioId),
     listarPorCpfEEvento: async (cpf, eventoId) => {
       const usuarioIds = [...usuarios.values()]
@@ -85,11 +92,21 @@ function criarContexto(precoLote = 50, falharGateway = false) {
     listarPorLote: async (loteId) => inscricoes.filter((value) => value.lote_id === loteId),
     listarPendentesExpiradas: async (ate) => inscricoes.filter((value) => (
       value.estado === "PENDENTE" && new Date(value.expira_em).getTime() <= ate.getTime()
-    )),
+    )).map((value) => Inscricao.fromPersistence(value.toPersistence())),
     salvar: async (value) => { inscricoes.push(value); },
     atualizar: async (value) => {
       const index = inscricoes.findIndex((item) => item.id === value.id);
-      if (index >= 0) inscricoes[index] = value;
+      if (index >= 0) {
+        const anterior = inscricoes[index];
+        if (anterior.cupom_id && anterior.estado === "PENDENTE") {
+          if (value.estado === "CONFIRMADA") {
+            await cupomRepositorio.confirmarUso(value.id);
+          } else if (value.estado === "CANCELADA" || value.estado === "EXPIRADA") {
+            await cupomRepositorio.liberarUso("INSCRICAO", value.id);
+          }
+        }
+        inscricoes[index] = value;
+      }
     },
   };
   const filaEsperaRepositorio: FilaEsperaRepositorio = {
@@ -100,7 +117,10 @@ function criarContexto(precoLote = 50, falharGateway = false) {
     ),
     listarPorLoteEmOrdemDeEntrada: async (loteId) => [...entradasFila]
       .filter((entrada) => entrada.lote_id === loteId)
-      .sort((a, b) => Date.parse(a.criado_em) - Date.parse(b.criado_em)),
+      .sort((a, b) => (
+        Date.parse(a.criado_em) - Date.parse(b.criado_em)
+        || a.id.localeCompare(b.id)
+      )),
     salvar: async (entrada) => { entradasFila.push(entrada); },
     remover: async (id) => {
       const index = entradasFila.findIndex((entrada) => entrada.id === id);
@@ -131,13 +151,25 @@ function criarContexto(precoLote = 50, falharGateway = false) {
       if (cpfAtivo >= input.limite_ingressos_cpf) {
         return { tipo: "LIMITE_CPF_EXCEDIDO" };
       }
-      if (ocupadas >= input.quantidade_total) {
+      if (
+        entradasFila.some((entrada) => entrada.lote_id === input.lote_id)
+        || ocupadas >= input.quantidade_total
+      ) {
         const entrada = FilaEspera.create(
           input.usuario_id,
           input.evento_id,
           input.lote_id,
           input.reservado_em,
+          input.preco,
         );
+        if (input.preco?.cupom_id) {
+          const reservado = await cupomRepositorio.reservarUso(
+            input.preco.cupom_id,
+            "FILA_ESPERA",
+            entrada.id,
+          );
+          if (!reservado) return { tipo: "CUPOM_SEM_USOS" };
+        }
         entradasFila.push(entrada);
         return { tipo: "FILA_ESPERA", entrada };
       }
@@ -147,13 +179,29 @@ function criarContexto(precoLote = 50, falharGateway = false) {
         input.evento_id,
         input.lote_id,
         input.reservado_em,
+        input.preco,
       );
+      if (input.preco?.cupom_id) {
+        const reservado = await cupomRepositorio.reservarUso(
+          input.preco.cupom_id,
+          "INSCRICAO",
+          inscricao.id,
+        );
+        if (!reservado) return { tipo: "CUPOM_SEM_USOS" };
+      }
       inscricoes.push(inscricao);
       return { tipo: "RESERVA", inscricao };
     },
     promoverAtomica: async (input) => {
-      const index = entradasFila.findIndex((entrada) => entrada.id === input.entrada_id);
-      if (index < 0) return null;
+      const filaOrdenada = entradasFila
+        .filter((entrada) => entrada.lote_id === input.lote_id)
+        .sort((a, b) => (
+          Date.parse(a.criado_em) - Date.parse(b.criado_em)
+          || a.id.localeCompare(b.id)
+        ));
+      const primeiraEntrada = filaOrdenada[0];
+      if (!primeiraEntrada || primeiraEntrada.id !== input.entrada_id) return null;
+      const index = entradasFila.findIndex((entrada) => entrada.id === primeiraEntrada.id);
 
       const ocupadas = inscricoes.filter((inscricao) => (
         inscricao.lote_id === input.lote_id
@@ -176,7 +224,26 @@ function criarContexto(precoLote = 50, falharGateway = false) {
         input.evento_id,
         input.lote_id,
         input.reservado_em,
+        primeiraEntrada.valor_original_centavos === null
+          || primeiraEntrada.valor_desconto_centavos === null
+          || primeiraEntrada.valor_final_centavos === null
+          ? undefined
+          : {
+            cupom_id: primeiraEntrada.cupom_id,
+            valor_original_centavos: primeiraEntrada.valor_original_centavos,
+            valor_desconto_centavos: primeiraEntrada.valor_desconto_centavos,
+            valor_final_centavos: primeiraEntrada.valor_final_centavos,
+          },
       );
+      if (primeiraEntrada.cupom_id) {
+        const transferido = await cupomRepositorio.transferirUsoParaInscricao(
+          primeiraEntrada.id,
+          inscricao.id,
+        );
+        if (!transferido) {
+          throw new Error(`Uso do cupom da entrada ${primeiraEntrada.id} não foi encontrado`);
+        }
+      }
       inscricoes.push(inscricao);
       entradasFila.splice(index, 1);
       return inscricao;
@@ -230,6 +297,8 @@ function criarContexto(precoLote = 50, falharGateway = false) {
     lotes,
     inscricoes,
     entradasFila,
+    cupomRepositorio,
+    filaEsperaRepositorio,
     inscricaoRepositorio,
     pagamentoRepositorio,
     pagamentoReserva,
@@ -243,6 +312,7 @@ function criarContexto(precoLote = 50, falharGateway = false) {
       filaEsperaRepositorio,
       promotorFilaEspera,
       () => agora,
+      cupomRepositorio,
     ),
   };
 }
@@ -268,6 +338,202 @@ test("reserva ingresso para evento publicado e lote com vendas abertas", async (
   assert.equal(resultado.estado, "PENDENTE");
   assert.equal(resultado.expira_em, "2030-01-15T12:10:00.000Z");
   assert.equal(contexto.inscricoes.length, 1);
+});
+
+test("aplica cupom percentual ao preço e reserva o uso até o pagamento", async () => {
+  const contexto = criarContexto();
+  const cupom = Cupom.create(contexto.evento.id, "DESCONTO20", 20, 1, agora);
+  await contexto.cupomRepositorio.salvar(cupom);
+
+  const resultado = await contexto.useCase.execute({
+    usuario_id: contexto.usuario.id,
+    evento_id: contexto.evento.id,
+    lote_id: contexto.lote.id,
+    cupom_codigo: " desconto20 ",
+  });
+  assert.equal(resultado.tipo, "RESERVA");
+  assert.equal(resultado.valor_original_centavos, 5000);
+  assert.equal(resultado.valor_desconto_centavos, 1000);
+  assert.equal(resultado.valor_final_centavos, 4000);
+
+  const inscricao = await contexto.inscricaoRepositorio.buscarPorId(resultado.id);
+  assert.equal(inscricao?.cupom_id, cupom.id);
+  assert.equal(inscricao?.valor_final_centavos, 4000);
+  const pagamento = await contexto.pagamentoReserva.execute({ inscricao_id: resultado.id });
+  assert.equal(pagamento.pagamento?.valor_centavos, 4000);
+  const confirmacao = await new ProcessarNotificacaoPagamento(
+    contexto.pagamentoRepositorio,
+    contexto.inscricaoRepositorio,
+  ).execute({
+    status: "APROVADO",
+    referencia_provedor: pagamento.pagamento?.referencia_provedor ?? "",
+    ocorrido_em: "2030-01-15T12:01:00.000Z",
+  });
+  assert.equal(confirmacao.inscricao_estado, "CONFIRMADA");
+  await new CancelarInscricao(
+    contexto.inscricaoRepositorio,
+    contexto.promotorFilaEspera,
+    () => agora,
+  ).execute({ id: resultado.id });
+
+  const outroUsuario = Usuario.create("12345678909", "Eva", "eva@example.com");
+  contexto.usuarios.set(outroUsuario.id, outroUsuario);
+  await esperarErro(contexto.useCase.execute({
+    usuario_id: outroUsuario.id,
+    evento_id: contexto.evento.id,
+    lote_id: contexto.lote.id,
+    cupom_codigo: cupom.codigo,
+  }), "CUPOM_SEM_USOS");
+});
+
+test("rejeita cupom cadastrado para outro evento", async () => {
+  const contexto = criarContexto();
+  const outroEvento = Evento.create(
+    "Outro evento",
+    "Descrição",
+    "2030-01-01T00:00:00.000Z",
+    "2030-12-31T23:59:59.000Z",
+    2,
+  );
+  const cupom = Cupom.create(outroEvento.id, "OUTROEVENTO", 10, 5, agora);
+  await contexto.cupomRepositorio.salvar(cupom);
+
+  await esperarErro(contexto.useCase.execute({
+    usuario_id: contexto.usuario.id,
+    evento_id: contexto.evento.id,
+    lote_id: contexto.lote.id,
+    cupom_codigo: cupom.codigo,
+  }), "CUPOM_INVALIDO");
+});
+
+test("guarda o cupom na fila e aplica o desconto quando a inscrição é promovida", async () => {
+  const contexto = criarContexto();
+  const cupom = Cupom.create(contexto.evento.id, "FILA25", 25, 1, agora);
+  await contexto.cupomRepositorio.salvar(cupom);
+  const usuarioFila = Usuario.create("12345678910", "Fabi", "fabi@example.com");
+  contexto.usuarios.set(usuarioFila.id, usuarioFila);
+  const primeiraOcupacao = Inscricao.create(
+    "ocupante-1",
+    contexto.evento.id,
+    contexto.lote.id,
+    new Date("2030-01-15T11:50:00Z"),
+  );
+  primeiraOcupacao.confirmarPagamento(new Date("2030-01-15T11:51:00Z"));
+  const segundaOcupacao = Inscricao.create(
+    "ocupante-2",
+    contexto.evento.id,
+    contexto.lote.id,
+    new Date("2030-01-15T11:52:00Z"),
+  );
+  segundaOcupacao.confirmarPagamento(new Date("2030-01-15T11:53:00Z"));
+  contexto.inscricoes.push(primeiraOcupacao, segundaOcupacao);
+
+  const aguardando = await contexto.useCase.execute({
+    usuario_id: usuarioFila.id,
+    evento_id: contexto.evento.id,
+    lote_id: contexto.lote.id,
+    cupom_codigo: cupom.codigo,
+  });
+  assert.equal(aguardando.tipo, "FILA_ESPERA");
+  assert.equal(aguardando.valor_original_centavos, 5000);
+  assert.equal(aguardando.valor_desconto_centavos, 1250);
+  assert.equal(aguardando.valor_final_centavos, 3750);
+
+  const outroUsuario = Usuario.create("12345678911", "Gabi", "gabi@example.com");
+  contexto.usuarios.set(outroUsuario.id, outroUsuario);
+  await esperarErro(contexto.useCase.execute({
+    usuario_id: outroUsuario.id,
+    evento_id: contexto.evento.id,
+    lote_id: contexto.lote.id,
+    cupom_codigo: cupom.codigo,
+  }), "CUPOM_SEM_USOS");
+
+  const cancelamento = await new CancelarInscricao(
+    contexto.inscricaoRepositorio,
+    contexto.promotorFilaEspera,
+    () => agora,
+  ).execute({ id: primeiraOcupacao.id });
+  assert.ok(cancelamento.inscricao_promovida_id);
+  const promovida = await contexto.inscricaoRepositorio.buscarPorId(
+    cancelamento.inscricao_promovida_id ?? "",
+  );
+  assert.equal(promovida?.usuario_id, usuarioFila.id);
+  assert.equal(promovida?.cupom_id, cupom.id);
+  assert.equal(promovida?.valor_final_centavos, 3750);
+  assert.equal(
+    (await contexto.pagamentoRepositorio.buscarPendentePorInscricao(promovida?.id ?? ""))
+      ?.valor_centavos,
+    3750,
+  );
+
+  await new CancelarInscricao(
+    contexto.inscricaoRepositorio,
+    contexto.promotorFilaEspera,
+    () => agora,
+  ).execute({ id: promovida?.id ?? "" });
+  const terceiroUsuario = Usuario.create("12345678912", "Hugo", "hugo@example.com");
+  contexto.usuarios.set(terceiroUsuario.id, terceiroUsuario);
+  const novaReserva = await contexto.useCase.execute({
+    usuario_id: terceiroUsuario.id,
+    evento_id: contexto.evento.id,
+    lote_id: contexto.lote.id,
+    cupom_codigo: cupom.codigo,
+  });
+  assert.equal(novaReserva.tipo, "RESERVA");
+  assert.equal(novaReserva.valor_final_centavos, 3750);
+});
+
+test("cupom de 100 por cento confirma inscrição sem criar cobrança", async () => {
+  const contexto = criarContexto();
+  const cupom = Cupom.create(contexto.evento.id, "GRATIS100", 100, 1, agora);
+  await contexto.cupomRepositorio.salvar(cupom);
+
+  const reserva = await contexto.useCase.execute({
+    usuario_id: contexto.usuario.id,
+    evento_id: contexto.evento.id,
+    lote_id: contexto.lote.id,
+    cupom_codigo: cupom.codigo,
+  });
+  assert.equal(reserva.tipo, "RESERVA");
+  assert.equal(reserva.valor_final_centavos, 0);
+
+  const pagamento = await contexto.pagamentoReserva.execute({ inscricao_id: reserva.id });
+  assert.equal(pagamento.inscricao_estado, "CONFIRMADA");
+  assert.equal(pagamento.pagamento, null);
+  assert.equal(contexto.getCobrancasCriadas(), 0);
+});
+
+test("expiração libera o uso reservado do cupom", async () => {
+  const contexto = criarContexto();
+  const cupom = Cupom.create(contexto.evento.id, "EXPIRA10", 10, 1, agora);
+  await contexto.cupomRepositorio.salvar(cupom);
+  const reserva = await contexto.useCase.execute({
+    usuario_id: contexto.usuario.id,
+    evento_id: contexto.evento.id,
+    lote_id: contexto.lote.id,
+    cupom_codigo: cupom.codigo,
+  });
+
+  const expiracao = await new ExpirarInscricoesPendentes(
+    contexto.inscricaoRepositorio,
+    contexto.promotorFilaEspera,
+    () => new Date("2030-01-15T12:11:00.000Z"),
+  ).execute();
+  assert.equal(expiracao.quantidade_expirada, 1);
+  assert.equal(
+    (await contexto.inscricaoRepositorio.buscarPorId(reserva.id))?.estado,
+    "EXPIRADA",
+  );
+
+  const outroUsuario = Usuario.create("12345678913", "Ivo", "ivo@example.com");
+  contexto.usuarios.set(outroUsuario.id, outroUsuario);
+  const novaReserva = await contexto.useCase.execute({
+    usuario_id: outroUsuario.id,
+    evento_id: contexto.evento.id,
+    lote_id: contexto.lote.id,
+    cupom_codigo: cupom.codigo,
+  });
+  assert.equal(novaReserva.tipo, "RESERVA");
 });
 
 test("rejeita usuário inexistente", async () => {
@@ -455,6 +721,187 @@ test("promove a primeira pessoa da fila após cancelamento e cria uma reserva", 
     .buscarPorChaveIdempotencia(`reserva-${inscricaoPromovidaId}`));
 });
 
+test("promove da fila ao cancelar uma reserva pendente já expirada", async () => {
+  const contexto = criarContexto();
+  const usuarioFila = Usuario.create("12345678908", "Dani", "dani@example.com");
+  contexto.usuarios.set(usuarioFila.id, usuarioFila);
+  const pendenteExpirada = Inscricao.create(
+    contexto.usuario.id,
+    contexto.evento.id,
+    contexto.lote.id,
+    new Date("2030-01-15T11:50:00Z"),
+  );
+  const ocupada = Inscricao.create(
+    "outro-usuario",
+    contexto.evento.id,
+    contexto.lote.id,
+    new Date("2030-01-15T11:51:00Z"),
+  );
+  contexto.inscricoes.push(pendenteExpirada, ocupada);
+  const entradaFila = FilaEspera.create(
+    usuarioFila.id,
+    contexto.evento.id,
+    contexto.lote.id,
+    new Date("2030-01-15T11:52:00Z"),
+  );
+  contexto.entradasFila.push(entradaFila);
+
+  const resultado = await new CancelarInscricao(
+    contexto.inscricaoRepositorio,
+    contexto.promotorFilaEspera,
+    () => agora,
+  ).execute({ id: pendenteExpirada.id });
+
+  assert.equal(resultado.estado, "CANCELADA");
+  assert.ok(resultado.inscricao_promovida_id);
+  assert.deepEqual(contexto.entradasFila, []);
+  const promovida = await contexto.inscricaoRepositorio.buscarPorId(
+    resultado.inscricao_promovida_id,
+  );
+  assert.equal(promovida?.usuario_id, usuarioFila.id);
+  assert.equal(promovida?.estado, "PENDENTE");
+});
+
+function adicionarFilaComPrimeiraPessoaInelegivel(
+  contexto: ReturnType<typeof criarContexto>,
+): { primeira: FilaEspera; seguinte: FilaEspera } {
+  const usuarioInelegivel = Usuario.create(
+    "12345678906",
+    "Fila bloqueada",
+    "fila-bloqueada@example.com",
+  );
+  const usuarioSeguinte = Usuario.create(
+    "12345678907",
+    "Fila seguinte",
+    "fila-seguinte@example.com",
+  );
+  contexto.usuarios.set(usuarioInelegivel.id, usuarioInelegivel);
+  contexto.usuarios.set(usuarioSeguinte.id, usuarioSeguinte);
+
+  for (let index = 0; index < contexto.evento.limite_ingressos_cpf; index += 1) {
+    const ativa = Inscricao.create(
+      usuarioInelegivel.id,
+      contexto.evento.id,
+      "outro-lote-do-evento",
+      new Date(`2030-01-15T11:${40 + index}:00.000Z`),
+    );
+    ativa.confirmarPagamento(new Date(`2030-01-15T11:${41 + index}:00.000Z`));
+    contexto.inscricoes.push(ativa);
+  }
+
+  const primeira = FilaEspera.create(
+    usuarioInelegivel.id,
+    contexto.evento.id,
+    contexto.lote.id,
+    new Date("2030-01-15T11:52:00.000Z"),
+  );
+  const seguinte = FilaEspera.create(
+    usuarioSeguinte.id,
+    contexto.evento.id,
+    contexto.lote.id,
+    new Date("2030-01-15T11:53:00.000Z"),
+  );
+  contexto.entradasFila.push(seguinte, primeira);
+  return { primeira, seguinte };
+}
+
+test("FIFO estrita não pula a primeira pessoa inelegível da fila", async () => {
+  const contexto = criarContexto();
+  const { primeira, seguinte } = adicionarFilaComPrimeiraPessoaInelegivel(contexto);
+
+  const promovida = await contexto.promotorFilaEspera.execute({
+    lote_id: contexto.lote.id,
+  });
+
+  assert.equal(promovida, null);
+  assert.deepEqual(
+    (await contexto.filaEsperaRepositorio.listarPorLoteEmOrdemDeEntrada(contexto.lote.id))
+      .map((entrada) => entrada.id),
+    [primeira.id, seguinte.id],
+  );
+  assert.equal(contexto.getCobrancasCriadas(), 0);
+});
+
+test("nova reserva entra no fim da fila se a primeira pessoa estiver inelegível", async () => {
+  const contexto = criarContexto();
+  const { primeira, seguinte } = adicionarFilaComPrimeiraPessoaInelegivel(contexto);
+
+  const resultado = await contexto.useCase.execute({
+    usuario_id: contexto.usuario.id,
+    evento_id: contexto.evento.id,
+    lote_id: contexto.lote.id,
+  });
+
+  assert.equal(resultado.tipo, "FILA_ESPERA");
+  assert.equal(contexto.inscricoes.some((inscricao) => (
+    inscricao.usuario_id === contexto.usuario.id
+    && inscricao.lote_id === contexto.lote.id
+  )), false);
+  assert.deepEqual(
+    (await contexto.filaEsperaRepositorio.listarPorLoteEmOrdemDeEntrada(contexto.lote.id))
+      .map((entrada) => entrada.id),
+    [primeira.id, seguinte.id, resultado.id],
+  );
+});
+
+test("ordena entradas com o mesmo horário por ID de forma determinística", async () => {
+  const repositorio = new FilaEsperaRepositorioMemoria();
+  const criadoEm = "2030-01-15T11:52:00.000Z";
+  await repositorio.salvar(FilaEspera.fromPersistence({
+    id: "entrada-z",
+    usuario_id: "usuario-z",
+    evento_id: "evento-1",
+    lote_id: "lote-1",
+    criado_em: criadoEm,
+  }));
+  await repositorio.salvar(FilaEspera.fromPersistence({
+    id: "entrada-a",
+    usuario_id: "usuario-a",
+    evento_id: "evento-1",
+    lote_id: "lote-1",
+    criado_em: criadoEm,
+  }));
+
+  const fila = await repositorio.listarPorLoteEmOrdemDeEntrada("lote-1");
+
+  assert.deepEqual(fila.map((entrada) => entrada.id), ["entrada-a", "entrada-z"]);
+});
+
+test("repositório em memória impede promover diretamente quem não está na frente", async () => {
+  const repositorio = new FilaEsperaRepositorioMemoria();
+  const primeira = FilaEspera.create(
+    "usuario-primeiro",
+    "evento-1",
+    "lote-1",
+    new Date("2030-01-15T11:52:00.000Z"),
+  );
+  const seguinte = FilaEspera.create(
+    "usuario-seguinte",
+    "evento-1",
+    "lote-1",
+    new Date("2030-01-15T11:53:00.000Z"),
+  );
+  await repositorio.salvar(primeira);
+  await repositorio.salvar(seguinte);
+
+  const resultado = await repositorio.promoverAtomica({
+    entrada_id: seguinte.id,
+    usuario_id: seguinte.usuario_id,
+    evento_id: seguinte.evento_id,
+    lote_id: seguinte.lote_id,
+    cpf: "12345678901",
+    quantidade_total: 1,
+    limite_ingressos_cpf: 1,
+    reservado_em: new Date("2030-01-15T12:00:00.000Z"),
+  });
+
+  assert.equal(resultado, null);
+  assert.deepEqual(
+    (await repositorio.listarPorLoteEmOrdemDeEntrada("lote-1")).map((entrada) => entrada.id),
+    [primeira.id, seguinte.id],
+  );
+});
+
 test("nova reserva não ultrapassa quem já está na fila", async () => {
   const contexto = criarContexto();
   const usuarioFila = Usuario.create("12345678904", "Dani", "dani@example.com");
@@ -547,7 +994,7 @@ test("não permite inserir o mesmo usuário duas vezes na fila do lote", async (
   assert.equal(contexto.entradasFila.length, 1);
 });
 
-test("lista a fila do lote em ordem de chegada e preserva a ordem em empates", async () => {
+test("lista a fila em ordem de chegada e desempata por ID", async () => {
   const repositorio = new FilaEsperaRepositorioMemoria();
   const primeiro = FilaEspera.create(
     "usuario-primeiro",
@@ -582,8 +1029,7 @@ test("lista a fila do lote em ordem de chegada e preserva a ordem em empates", a
   const entradas = await repositorio.listarPorLoteEmOrdemDeEntrada("lote");
   assert.deepEqual(entradas.map((entrada) => entrada.id), [
     primeiro.id,
-    segundo.id,
-    terceiro.id,
+    ...[segundo.id, terceiro.id].sort(),
   ]);
 });
 
@@ -661,6 +1107,48 @@ test("HTTP cria reserva pendente e informa sua expiração", async (t) => {
   assert.equal(body.data.pagamento.expira_em, body.data.expira_em);
   assert.equal(contexto.inscricoes.length, 1);
   assert.equal(contexto.getCobrancasCriadas(), 1);
+});
+
+test("HTTP aplica cupom na reserva e envia o preço com desconto ao pagamento", async (t) => {
+  const contexto = criarContexto();
+  const cupom = Cupom.create(contexto.evento.id, "HTTP15", 15, 2, agora);
+  await contexto.cupomRepositorio.salvar(cupom);
+  const app = express();
+  app.use(express.json());
+  app.use(createInscricaoRoutes(new InscricaoControle(
+    contexto.useCase,
+    new CancelarInscricao(contexto.inscricaoRepositorio, contexto.promotorFilaEspera),
+    contexto.pagamentoReserva,
+  )));
+
+  const server = app.listen(0);
+  t.after(() => new Promise<void>((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  }));
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    throw new Error("Servidor de teste não abriu uma porta TCP");
+  }
+
+  const response = await fetch(
+    `http://127.0.0.1:${address.port}/eventos/${contexto.evento.id}/lotes/${contexto.lote.id}/inscricoes`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        usuario_id: contexto.usuario.id,
+        cupom_codigo: cupom.codigo,
+      }),
+    },
+  );
+  const body = await response.json();
+
+  assert.equal(response.status, 201);
+  assert.equal(body.data.valor_original_centavos, 5000);
+  assert.equal(body.data.valor_desconto_centavos, 750);
+  assert.equal(body.data.valor_final_centavos, 4250);
+  assert.equal(body.data.pagamento.valor_centavos, 4250);
 });
 
 test("HTTP retorna 400 para payload de reserva inválido", async (t) => {

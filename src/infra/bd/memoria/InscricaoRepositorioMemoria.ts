@@ -4,11 +4,15 @@ import { EstadoInscricao } from "../../../dominio/entidades/Inscricao";
 import { InscricaoRepositorio } from "../../../dominio/repositorios/InscricaoRepositorio";
 import { UsuarioRepositorio } from "../../../dominio/repositorios/UsuarioRepositorio";
 import { Usuario } from "../../../dominio/entidades/Usuario";
+import { CupomRepositorio } from "../../../dominio/repositorios/CupomRepositorio";
 
 export class InscricaoRepositorioMemoria implements InscricaoRepositorio {
   private readonly inscricoes = new Map<string, Inscricao>();
 
-  constructor(private readonly usuarioRepositorio: UsuarioRepositorio) {}
+  constructor(
+    private readonly usuarioRepositorio: UsuarioRepositorio,
+    private readonly cupomRepositorio?: CupomRepositorio,
+  ) {}
 
   public async buscarPorId(id: string): Promise<Inscricao | null> {
     const inscricao = this.inscricoes.get(id);
@@ -63,6 +67,25 @@ export class InscricaoRepositorioMemoria implements InscricaoRepositorio {
     }
     if (!atual) {
       throw new Error(`Inscrição com ID ${inscricao.id} não encontrada`);
+    }
+
+    if (
+      atual.cupom_id
+      && estadoAnterior === EstadoInscricao.PENDENTE
+      && (
+        inscricao.estado === EstadoInscricao.CONFIRMADA
+        || inscricao.estado === EstadoInscricao.CANCELADA
+        || inscricao.estado === EstadoInscricao.EXPIRADA
+      )
+    ) {
+      if (!this.cupomRepositorio) {
+        throw new Error("Repositório de cupons é obrigatório para alterar o uso do cupom");
+      }
+      if (inscricao.estado === EstadoInscricao.CONFIRMADA) {
+        await this.cupomRepositorio.confirmarUso(inscricao.id);
+      } else {
+        await this.cupomRepositorio.liberarUso("INSCRICAO", inscricao.id);
+      }
     }
 
     this.inscricoes.set(inscricao.id, inscricao);

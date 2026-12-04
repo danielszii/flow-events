@@ -1,4 +1,5 @@
 import { Evento, EventoProps, EstadoEvento } from "../../../dominio/entidades/Evento";
+import { EventoInvalidoError } from "../../../dominio/erros/EventoInvalidoError";
 import { EventoRepositorio } from "../../../dominio/repositorios/EventoRepositorio";
 import { conexaoPostgres } from "./PostgresConexao";
 
@@ -85,20 +86,43 @@ export class EventoRepositorioPostgres implements EventoRepositorio {
 
   public async atualizar(evento: Evento): Promise<void> {
     const props = evento.toPersistence();
-    await conexaoPostgres.query(
-      `UPDATE eventos SET
-        titulo = $1, descricao = $2, data_hora_inicio = $3,
-        data_hora_fim = $4, limite_ingressos_cpf = $5, estado = $6
-       WHERE id = $7`,
-      [
-        props.titulo,
-        props.descricao,
-        props.data_hora_inicio,
-        props.data_hora_fim,
-        props.limite_ingressos_cpf,
-        props.estado,
-        props.id,
-      ]
-    );
+    const client = await conexaoPostgres.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT id FROM eventos WHERE id = $1 FOR UPDATE", [props.id]);
+      const subsessaoForaDoPeriodo = await client.query(
+        `SELECT id FROM sub_sessoes
+         WHERE evento_id = $1
+           AND (data_hora_inicio < $2 OR data_hora_fim > $3)
+         LIMIT 1`,
+        [props.id, props.data_hora_inicio, props.data_hora_fim],
+      );
+      if (subsessaoForaDoPeriodo.rowCount) {
+        throw new EventoInvalidoError(
+          "O novo período do evento não pode excluir subsessões cadastradas",
+        );
+      }
+      await client.query(
+        `UPDATE eventos SET
+          titulo = $1, descricao = $2, data_hora_inicio = $3,
+          data_hora_fim = $4, limite_ingressos_cpf = $5, estado = $6
+         WHERE id = $7`,
+        [
+          props.titulo,
+          props.descricao,
+          props.data_hora_inicio,
+          props.data_hora_fim,
+          props.limite_ingressos_cpf,
+          props.estado,
+          props.id,
+        ],
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 }

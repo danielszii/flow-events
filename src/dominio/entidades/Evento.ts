@@ -1,5 +1,6 @@
 import { EventoEstadoInvalidoError } from "../erros/EventoEstadoInvalidoError";
 import { EventoInvalidoError } from "../erros/EventoInvalidoError";
+import { lerDataHoraISO } from "../validacoes/DataHoraISO";
 
 export enum EstadoEvento {
   RASCUNHO = 'RASCUNHO',
@@ -147,14 +148,9 @@ export class Evento {
   }
 
   private static lerData(valor: string): number {
-    const formato = /^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
-    const timestamp = typeof valor === "string" && formato.test(valor) ? Date.parse(valor) : NaN;
-    if (!Number.isFinite(timestamp)) {
+    const timestamp = lerDataHoraISO(valor);
+    if (timestamp === null) {
       throw new EventoInvalidoError("Informe datas de início e término válidas no formato ISO");
-    }
-    const dia = valor.slice(0, 10);
-    if (dia.startsWith("0000") || new Date(dia).toISOString().slice(0, 10) !== dia) {
-      throw new EventoInvalidoError("Informe datas de início e término válidas no calendário");
     }
     return timestamp;
   }
