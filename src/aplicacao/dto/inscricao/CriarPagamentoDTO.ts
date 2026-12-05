@@ -8,7 +8,5 @@ export type CriarPagamentoOutputDTO = {
   estado: string;
   valor_centavos: number;
   moeda: string;
-  referencia_provedor: string | null;
-  url_pagamento: string | null;
   expira_em: string;
 };

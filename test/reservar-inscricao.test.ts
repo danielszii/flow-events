@@ -8,8 +8,7 @@ import { PromoverFilaEspera } from "../src/aplicacao/usecase/inscricao/PromoverF
 import { ConfirmarInscricao } from "../src/aplicacao/usecase/inscricao/ConfirmarInscricao";
 import { CriarPagamento } from "../src/aplicacao/usecase/inscricao/CriarPagamento";
 import { IniciarPagamentoReserva } from "../src/aplicacao/usecase/inscricao/IniciarPagamentoReserva";
-import { ProcessarNotificacaoPagamento } from "../src/aplicacao/usecase/inscricao/ProcessarNotificacaoPagamento";
-import { GatewayPagamento } from "../src/aplicacao/portas/GatewayPagamento";
+import { ConfirmarPagamentoManual } from "../src/aplicacao/usecase/inscricao/ConfirmarPagamentoManual";
 import { ReservaInscricaoError } from "../src/aplicacao/erros/ReservaInscricaoError";
 import { EstadoEvento, Evento } from "../src/dominio/entidades/Evento";
 import { Inscricao } from "../src/dominio/entidades/Inscricao";
@@ -30,7 +29,7 @@ import { createInscricaoRoutes } from "../src/infra/web/express/routes/Inscricao
 
 const agora = new Date("2030-01-15T12:00:00.000Z");
 
-function criarContexto(precoLote = 50, falharGateway = false) {
+function criarContexto(precoLote = 50, falharPersistenciaPagamento = false) {
   const usuario = Usuario.create("12345678901", "Ana", "ana@example.com");
   const evento = Evento.create(
     "Evento",
@@ -250,25 +249,15 @@ function criarContexto(precoLote = 50, falharGateway = false) {
     },
   };
   const pagamentoRepositorio = new PagamentoRepositorioMemoria(inscricaoRepositorio);
-  let cobrancasCriadas = 0;
-  const gateway: GatewayPagamento = {
-    criarCobranca: async () => {
-      cobrancasCriadas += 1;
-      if (falharGateway) {
-        throw new Error("Gateway indisponível");
-      }
-      return {
-        provedor: "simulado",
-        referencia_provedor: `sim-${cobrancasCriadas}`,
-        url_pagamento: null,
-      };
-    },
-  };
+  if (falharPersistenciaPagamento) {
+    pagamentoRepositorio.salvar = async () => {
+      throw new Error("Falha ao salvar o pagamento");
+    };
+  }
   const criarPagamento = new CriarPagamento(
     inscricaoRepositorio,
     loteRepositorio,
     pagamentoRepositorio,
-    gateway,
     () => agora,
   );
   const confirmarInscricao = new ConfirmarInscricao(inscricaoRepositorio, () => agora);
@@ -302,7 +291,6 @@ function criarContexto(precoLote = 50, falharGateway = false) {
     inscricaoRepositorio,
     pagamentoRepositorio,
     pagamentoReserva,
-    getCobrancasCriadas: () => cobrancasCriadas,
     promotorFilaEspera,
     useCase: new ReservarInscricao(
       usuarioRepositorio,
@@ -361,14 +349,11 @@ test("aplica cupom percentual ao preço e reserva o uso até o pagamento", async
   assert.equal(inscricao?.valor_final_centavos, 4000);
   const pagamento = await contexto.pagamentoReserva.execute({ inscricao_id: resultado.id });
   assert.equal(pagamento.pagamento?.valor_centavos, 4000);
-  const confirmacao = await new ProcessarNotificacaoPagamento(
+  const confirmacao = await new ConfirmarPagamentoManual(
     contexto.pagamentoRepositorio,
     contexto.inscricaoRepositorio,
-  ).execute({
-    status: "APROVADO",
-    referencia_provedor: pagamento.pagamento?.referencia_provedor ?? "",
-    ocorrido_em: "2030-01-15T12:01:00.000Z",
-  });
+    () => new Date("2030-01-15T12:01:00.000Z"),
+  ).execute({ pagamento_id: pagamento.pagamento?.id ?? "" });
   assert.equal(confirmacao.inscricao_estado, "CONFIRMADA");
   await new CancelarInscricao(
     contexto.inscricaoRepositorio,
@@ -500,7 +485,6 @@ test("cupom de 100 por cento confirma inscrição sem criar cobrança", async ()
   const pagamento = await contexto.pagamentoReserva.execute({ inscricao_id: reserva.id });
   assert.equal(pagamento.inscricao_estado, "CONFIRMADA");
   assert.equal(pagamento.pagamento, null);
-  assert.equal(contexto.getCobrancasCriadas(), 0);
 });
 
 test("expiração libera o uso reservado do cupom", async () => {
@@ -819,7 +803,6 @@ test("FIFO estrita não pula a primeira pessoa inelegível da fila", async () =>
       .map((entrada) => entrada.id),
     [primeira.id, seguinte.id],
   );
-  assert.equal(contexto.getCobrancasCriadas(), 0);
 });
 
 test("nova reserva entra no fim da fila se a primeira pessoa estiver inelegível", async () => {
@@ -1106,7 +1089,6 @@ test("HTTP cria reserva pendente e informa sua expiração", async (t) => {
   assert.equal(body.data.pagamento.valor_centavos, 5000);
   assert.equal(body.data.pagamento.expira_em, body.data.expira_em);
   assert.equal(contexto.inscricoes.length, 1);
-  assert.equal(contexto.getCobrancasCriadas(), 1);
 });
 
 test("HTTP aplica cupom na reserva e envia o preço com desconto ao pagamento", async (t) => {
@@ -1225,7 +1207,6 @@ test("HTTP adiciona à fila quando o lote está esgotado", async (t) => {
   assert.equal(body.data.pagamento_id, null);
   assert.equal(body.data.pagamento, null);
   assert.equal(contexto.entradasFila.length, 1);
-  assert.equal(contexto.getCobrancasCriadas(), 0);
 });
 
 test("HTTP cancela inscrição e libera a vaga", async (t) => {
@@ -1300,10 +1281,9 @@ test("HTTP confirma uma reserva gratuita sem criar cobrança", async (t) => {
   assert.equal(body.data.estado, "CONFIRMADA");
   assert.equal(body.data.pagamento_id, null);
   assert.equal(body.data.pagamento, null);
-  assert.equal(contexto.getCobrancasCriadas(), 0);
 });
 
-test("falha do gateway deixa a reserva pendente até a expiração", async (t) => {
+test("falha ao persistir o pagamento deixa a reserva pendente até a expiração", async (t) => {
   const contexto = criarContexto(50, true);
   const app = express();
   app.use(express.json());
@@ -1341,5 +1321,5 @@ test("falha do gateway deixa a reserva pendente até a expiração", async (t) =
 
   assert.equal(contexto.inscricoes.length, 1);
   assert.equal(contexto.inscricoes[0].estado, "PENDENTE");
-  assert.equal(contexto.getCobrancasCriadas(), 1);
+  assert.equal(await contexto.pagamentoRepositorio.buscarPendentePorInscricao(contexto.inscricoes[0].id), null);
 });

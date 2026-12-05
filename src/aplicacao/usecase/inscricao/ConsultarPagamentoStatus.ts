@@ -31,7 +31,6 @@ export class ConsultarPagamentoStatus implements UseCase<
       estado: pagamento.estado,
       valor_centavos: pagamento.valor_centavos,
       moeda: pagamento.moeda,
-      referencia_provedor: pagamento.provedor_pagamento_id,
       processado_em: pagamento.estado === EstadoPagamento.PENDENTE
         ? null
         : pagamento.atualizado_em,

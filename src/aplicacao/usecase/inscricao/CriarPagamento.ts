@@ -3,7 +3,6 @@ import {
   CriarPagamentoInputDTO,
   CriarPagamentoOutputDTO,
 } from "../../dto/inscricao/CriarPagamentoDTO";
-import { GatewayPagamento } from "../../portas/GatewayPagamento";
 import { EstadoInscricao } from "../../../dominio/entidades/Inscricao";
 import { Pagamento } from "../../../dominio/entidades/Pagamento";
 import { InscricaoRepositorio } from "../../../dominio/repositorios/InscricaoRepositorio";
@@ -17,7 +16,6 @@ export class CriarPagamento implements UseCase<CriarPagamentoInputDTO, CriarPaga
     private readonly inscricaoRepositorio: InscricaoRepositorio,
     private readonly loteRepositorio: LoteRepositorio,
     private readonly pagamentoRepositorio: PagamentoRepositorio,
-    private readonly gatewayPagamento: GatewayPagamento,
     private readonly obterAgora: () => Date = () => new Date(),
   ) {}
 
@@ -110,21 +108,6 @@ export class CriarPagamento implements UseCase<CriarPagamentoInputDTO, CriarPaga
       "BRL",
       agora,
     );
-    const cobranca = await this.gatewayPagamento.criarCobranca({
-      referencia: pagamento.id,
-      valor_centavos: pagamento.valor_centavos,
-      moeda: pagamento.moeda,
-      descricao: `Ingresso - ${lote.nome}`,
-      expira_em: inscricao.expira_em,
-      chave_idempotencia: pagamento.chave_idempotencia,
-    });
-
-    pagamento.associarCobranca(
-      cobranca.provedor,
-      cobranca.referencia_provedor,
-      cobranca.url_pagamento,
-      agora,
-    );
     await this.pagamentoRepositorio.salvar(pagamento);
 
     return this.apresentar(pagamento, inscricao.expira_em);
@@ -136,8 +119,6 @@ export class CriarPagamento implements UseCase<CriarPagamentoInputDTO, CriarPaga
       estado: pagamento.estado,
       valor_centavos: pagamento.valor_centavos,
       moeda: pagamento.moeda,
-      referencia_provedor: pagamento.provedor_pagamento_id,
-      url_pagamento: pagamento.url_pagamento,
       expira_em: expiraEm,
     };
   }

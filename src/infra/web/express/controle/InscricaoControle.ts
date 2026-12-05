@@ -5,7 +5,11 @@ import { ReservaInscricaoError } from "../../../../aplicacao/erros/ReservaInscri
 import { CancelarInscricao } from "../../../../aplicacao/usecase/inscricao/CancelarInscricao";
 import { InscricaoNaoEncontradaError } from "../../../../aplicacao/erros/InscricaoNaoEncontradaError";
 import { InscricaoInvalidaError } from "../../../../dominio/erros/InscricaoInvalidaError";
-import { PagamentoReserva } from "../../../../aplicacao/portas/PagamentoReserva";
+import {
+  IniciarPagamentoReservaInputDTO,
+  IniciarPagamentoReservaOutputDTO,
+} from "../../../../aplicacao/dto/inscricao/IniciarPagamentoReservaDTO";
+import { UseCase } from "../../../../aplicacao/usecase/UseCase";
 import { CriarPagamentoError } from "../../../../aplicacao/erros/CriarPagamentoError";
 
 const reservarInscricaoSchema = z.object({
@@ -23,7 +27,7 @@ export class InscricaoControle {
   constructor(
     private readonly reservarInscricao: ReservarInscricao,
     private readonly cancelarInscricao: CancelarInscricao,
-    private readonly pagamentoReserva: PagamentoReserva,
+    private readonly pagamentoReserva: UseCase<IniciarPagamentoReservaInputDTO, IniciarPagamentoReservaOutputDTO>,
   ) {}
 
   public async reservar(req: Request, res: Response): Promise<void> {

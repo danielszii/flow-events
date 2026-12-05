@@ -6,6 +6,8 @@ import { PagamentoNaoEncontradoError } from "../../../../aplicacao/erros/Pagamen
 import { CriarPagamento } from "../../../../aplicacao/usecase/inscricao/CriarPagamento";
 import { ConsultarPagamentoStatus } from "../../../../aplicacao/usecase/inscricao/ConsultarPagamentoStatus";
 import { PagamentoInvalidoError } from "../../../../dominio/erros/PagamentoInvalidoError";
+import { InscricaoInvalidaError } from "../../../../dominio/erros/InscricaoInvalidaError";
+import { ConfirmarPagamentoManual } from "../../../../aplicacao/usecase/inscricao/ConfirmarPagamentoManual";
 
 const chaveIdempotenciaSchema = z.string().trim().min(1).max(255);
 
@@ -13,7 +15,35 @@ export class PagamentoControle {
   constructor(
     private readonly criarPagamento: CriarPagamento,
     private readonly consultarPagamentoStatus: ConsultarPagamentoStatus,
+    private readonly confirmarPagamentoManual?: ConfirmarPagamentoManual,
   ) {}
+
+  public async confirmarManual(req: Request, res: Response): Promise<void> {
+    if (!this.confirmarPagamentoManual) {
+      res.sendStatus(404);
+      return;
+    }
+    const id = req.params.id;
+    if (typeof id !== "string" || !id.trim()) {
+      res.status(400).json({ error: "ID do pagamento inválido" });
+      return;
+    }
+    try {
+      const resultado = await this.confirmarPagamentoManual.execute({ pagamento_id: id.trim() });
+      res.status(200).json({ data: resultado });
+    } catch (error) {
+      if (error instanceof PagamentoNaoEncontradoError || error instanceof InscricaoNaoEncontradaError) {
+        res.status(404).json({ error: error.message });
+        return;
+      }
+      if (error instanceof PagamentoInvalidoError || error instanceof InscricaoInvalidaError) {
+        res.status(409).json({ error: error.message });
+        return;
+      }
+      console.error(error);
+      res.status(500).json({ error: "Internal server error" });
+    }
+  }
 
   public async criar(req: Request, res: Response): Promise<void> {
     const inscricaoId = req.params.id;

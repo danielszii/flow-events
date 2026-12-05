@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import express from "express";
 import { test } from "node:test";
-import { GatewayPagamento } from "../src/aplicacao/portas/GatewayPagamento";
 import { CriarPagamento } from "../src/aplicacao/usecase/inscricao/CriarPagamento";
 import { ConsultarPagamentoStatus } from "../src/aplicacao/usecase/inscricao/ConsultarPagamentoStatus";
 import { Inscricao } from "../src/dominio/entidades/Inscricao";
@@ -60,22 +59,10 @@ function criarContexto() {
     salvar: async (item) => { lotes.set(item.id, item); },
   };
   const pagamentos = new PagamentoRepositorioMemoria();
-  let cobrancasCriadas = 0;
-  const gateway: GatewayPagamento = {
-    criarCobranca: async () => {
-      cobrancasCriadas += 1;
-      return {
-        provedor: "simulado",
-        referencia_provedor: `sim-${cobrancasCriadas}`,
-        url_pagamento: null,
-      };
-    },
-  };
   const criarPagamento = new CriarPagamento(
     inscricaoRepositorio,
     loteRepositorio,
     pagamentos,
-    gateway,
     () => agora,
   );
   const app = express();
@@ -84,7 +71,7 @@ function criarContexto() {
     new ConsultarPagamentoStatus(pagamentos),
   )));
 
-  return { app, inscricao, outraInscricao, pagamentos, getCobrancasCriadas: () => cobrancasCriadas };
+  return { app, inscricao, outraInscricao, pagamentos };
 }
 
 async function postPagamento(
@@ -146,7 +133,6 @@ test("HTTP cria pagamento e reutiliza a cobrança ao repetir a chave idempotente
   assert.equal(primeiraResposta.data.estado, "PENDENTE");
   assert.equal(repetida.status, 201);
   assert.equal(repetidaResposta.data.id, primeiraResposta.data.id);
-  assert.equal(contexto.getCobrancasCriadas(), 1);
 
   const consultaPendente = await getPagamentoStatus(contexto.app, primeiraResposta.data.id);
   const statusPendente = await consultaPendente.json() as {
@@ -183,7 +169,7 @@ test("HTTP exige chave idempotente e rejeita seu uso em outra inscrição", asyn
     "pagamento-1",
   );
   assert.equal(conflito.status, 409);
-  assert.equal(contexto.getCobrancasCriadas(), 1);
+  assert.equal(await contexto.pagamentos.buscarPendentePorInscricao(contexto.outraInscricao.id), null);
 });
 
 test("HTTP retorna 404 para inscrição inexistente", async () => {
@@ -192,7 +178,6 @@ test("HTTP retorna 404 para inscrição inexistente", async () => {
   const resposta = await postPagamento(contexto.app, "inexistente", "pagamento-1");
 
   assert.equal(resposta.status, 404);
-  assert.equal(contexto.getCobrancasCriadas(), 0);
 });
 
 test("HTTP retorna 404 para pagamento inexistente", async () => {

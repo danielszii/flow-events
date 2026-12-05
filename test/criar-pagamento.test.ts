@@ -5,7 +5,6 @@ import { CriarPagamento } from "../src/aplicacao/usecase/inscricao/CriarPagament
 import { EstadoInscricao, Inscricao } from "../src/dominio/entidades/Inscricao";
 import { Lote } from "../src/dominio/entidades/Lote";
 import { Usuario } from "../src/dominio/entidades/Usuario";
-import { GatewayPagamento } from "../src/aplicacao/portas/GatewayPagamento";
 import { InscricaoRepositorio } from "../src/dominio/repositorios/InscricaoRepositorio";
 import { LoteRepositorio } from "../src/dominio/repositorios/LoteRepositorio";
 import { PagamentoRepositorioMemoria } from "../src/infra/bd/memoria/PagamentoRepositorioMemoria";
@@ -46,35 +45,22 @@ function criarContexto(reservadoEm = new Date("2030-01-15T11:55:00.000Z")) {
     salvar: async (item) => { lotes.set(item.id, item); },
   };
   const pagamentoRepositorioMemoria = new PagamentoRepositorioMemoria();
-  const chamadasGateway: string[] = [];
-  const gateway: GatewayPagamento = {
-    criarCobranca: async (input) => {
-      chamadasGateway.push(input.chave_idempotencia);
-      return {
-        provedor: "provedor-teste",
-        referencia_provedor: `external-${chamadasGateway.length}`,
-        url_pagamento: "https://pagamento.example/checkout",
-      };
-    },
-  };
 
   return {
     inscricao,
     lote,
     inscricoes,
     pagamentos: pagamentoRepositorioMemoria,
-    chamadasGateway,
     useCase: new CriarPagamento(
       inscricaoRepositorio,
       loteRepositorio,
       pagamentoRepositorioMemoria,
-      gateway,
       () => agora,
     ),
   };
 }
 
-test("cria cobrança pelo gateway e salva pagamento ligado à inscrição", async () => {
+test("registra pagamento pendente ligado à inscrição", async () => {
   const contexto = criarContexto();
 
   const resultado = await contexto.useCase.execute({
@@ -87,9 +73,7 @@ test("cria cobrança pelo gateway e salva pagamento ligado à inscrição", asyn
   assert.equal(resultado.valor_centavos, 2550);
   assert.equal(resultado.moeda, "BRL");
   assert.equal(resultado.expira_em, contexto.inscricao.expira_em);
-  assert.equal(resultado.referencia_provedor, "external-1");
   assert.equal(pagamento?.inscricao_id, contexto.inscricao.id);
-  assert.equal(contexto.chamadasGateway.length, 1);
 });
 
 test("repetir a chave de idempotência reutiliza a cobrança existente", async () => {
@@ -103,8 +87,6 @@ test("repetir a chave de idempotência reutiliza a cobrança existente", async (
   const repetido = await contexto.useCase.execute(input);
 
   assert.equal(repetido.id, primeiro.id);
-  assert.equal(repetido.referencia_provedor, primeiro.referencia_provedor);
-  assert.equal(contexto.chamadasGateway.length, 1);
 });
 
 test("nova chave não cria uma segunda cobrança pendente para a mesma inscrição", async () => {
@@ -120,8 +102,6 @@ test("nova chave não cria uma segunda cobrança pendente para a mesma inscriç�
   });
 
   assert.equal(segunda.id, primeira.id);
-  assert.equal(segunda.referencia_provedor, primeira.referencia_provedor);
-  assert.equal(contexto.chamadasGateway.length, 1);
 });
 
 test("não permite usar a mesma chave idempotente em outra inscrição", async () => {
@@ -149,7 +129,6 @@ test("não permite usar a mesma chave idempotente em outra inscrição", async (
       && error.codigo === "CHAVE_IDEMPOTENCIA_EM_USO"
     ),
   );
-  assert.equal(contexto.chamadasGateway.length, 1);
 });
 
 test("não cria cobrança para reserva expirada", async () => {
@@ -164,7 +143,7 @@ test("não cria cobrança para reserva expirada", async () => {
       error instanceof CriarPagamentoError && error.codigo === "RESERVA_EXPIRADA"
     ),
   );
-  assert.equal(contexto.chamadasGateway.length, 0);
+  assert.equal(await contexto.pagamentos.buscarPendentePorInscricao(contexto.inscricao.id), null);
 });
 
 test("não cria cobrança para inscrição já confirmada", async () => {
@@ -181,5 +160,5 @@ test("não cria cobrança para inscrição já confirmada", async () => {
       error instanceof CriarPagamentoError && error.codigo === "INSCRICAO_NAO_PENDENTE"
     ),
   );
-  assert.equal(contexto.chamadasGateway.length, 0);
+  assert.equal(await contexto.pagamentos.buscarPendentePorInscricao(contexto.inscricao.id), null);
 });

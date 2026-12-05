@@ -11,5 +11,9 @@ export function createPagamentoRoutes(pagamentoControle: PagamentoControle): Rou
     "/pagamentos/:id",
     (req, res) => pagamentoControle.consultarStatus(req, res),
   );
+  router.post(
+    "/pagamentos/:id/simular-confirmacao",
+    (req, res) => pagamentoControle.confirmarManual(req, res),
+  );
   return router;
 }

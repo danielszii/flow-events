@@ -10,6 +10,5 @@ export type ConsultarPagamentoStatusOutputDTO = {
   estado: EstadoPagamento;
   valor_centavos: number;
   moeda: string;
-  referencia_provedor: string | null;
   processado_em: string | null;
 };

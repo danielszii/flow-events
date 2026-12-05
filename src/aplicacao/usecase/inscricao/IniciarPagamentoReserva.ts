@@ -1,22 +1,22 @@
 import { EstadoInscricao } from "../../../dominio/entidades/Inscricao";
 import { InscricaoInvalidaError } from "../../../dominio/erros/InscricaoInvalidaError";
 import { InscricaoNaoEncontradaError } from "../../erros/InscricaoNaoEncontradaError";
-import { CriarPagamento } from "./CriarPagamento";
-import { ConfirmarInscricao } from "./ConfirmarInscricao";
+import { CriarPagamentoInputDTO, CriarPagamentoOutputDTO } from "../../dto/inscricao/CriarPagamentoDTO";
+import { ConfirmarInscricaoInputDTO, ConfirmarInscricaoOutputDTO } from "../../dto/inscricao/ConfirmarInscricaoDTO";
 import { InscricaoRepositorio } from "../../../dominio/repositorios/InscricaoRepositorio";
 import { LoteRepositorio } from "../../../dominio/repositorios/LoteRepositorio";
 import {
   IniciarPagamentoReservaInputDTO,
   IniciarPagamentoReservaOutputDTO,
 } from "../../dto/inscricao/IniciarPagamentoReservaDTO";
-import { PagamentoReserva } from "../../portas/PagamentoReserva";
+import { UseCase } from "../UseCase";
 
-export class IniciarPagamentoReserva implements PagamentoReserva {
+export class IniciarPagamentoReserva implements UseCase<IniciarPagamentoReservaInputDTO, IniciarPagamentoReservaOutputDTO> {
   constructor(
     private readonly inscricaoRepositorio: InscricaoRepositorio,
     private readonly loteRepositorio: LoteRepositorio,
-    private readonly criarPagamento: CriarPagamento,
-    private readonly confirmarInscricao: ConfirmarInscricao,
+    private readonly criarPagamento: UseCase<CriarPagamentoInputDTO, CriarPagamentoOutputDTO>,
+    private readonly confirmarInscricao: UseCase<ConfirmarInscricaoInputDTO, ConfirmarInscricaoOutputDTO>,
   ) {}
 
   public async execute(

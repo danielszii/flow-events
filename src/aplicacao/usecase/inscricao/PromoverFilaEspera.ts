@@ -1,31 +1,32 @@
 import { EventoRepositorio } from "../../../dominio/repositorios/EventoRepositorio";
-import { Inscricao } from "../../../dominio/entidades/Inscricao";
 import { FilaEsperaRepositorio } from "../../../dominio/repositorios/FilaEsperaRepositorio";
 import { InscricaoRepositorio } from "../../../dominio/repositorios/InscricaoRepositorio";
 import { LoteRepositorio } from "../../../dominio/repositorios/LoteRepositorio";
 import { UsuarioRepositorio } from "../../../dominio/repositorios/UsuarioRepositorio";
-import { PagamentoReserva } from "../../portas/PagamentoReserva";
+import {
+  IniciarPagamentoReservaInputDTO,
+  IniciarPagamentoReservaOutputDTO,
+} from "../../dto/inscricao/IniciarPagamentoReservaDTO";
+import {
+  PromoverFilaEsperaInputDTO,
+  PromoverFilaEsperaOutputDTO,
+} from "../../dto/inscricao/PromoverFilaEsperaDTO";
+import { UseCase } from "../UseCase";
 
-export type PromoverFilaEsperaInputDTO = {
-  lote_id: string;
-}
+export type PromotorFilaEspera = UseCase<PromoverFilaEsperaInputDTO, PromoverFilaEsperaOutputDTO>;
 
-export interface PromotorFilaEspera {
-  execute(input: PromoverFilaEsperaInputDTO): Promise<Inscricao | null>;
-}
-
-export class PromoverFilaEspera implements PromotorFilaEspera {
+export class PromoverFilaEspera implements UseCase<PromoverFilaEsperaInputDTO, PromoverFilaEsperaOutputDTO> {
   constructor(
     private readonly inscricaoRepositorio: InscricaoRepositorio,
     private readonly filaEsperaRepositorio: FilaEsperaRepositorio,
     private readonly loteRepositorio: LoteRepositorio,
     private readonly usuarioRepositorio: UsuarioRepositorio,
     private readonly eventoRepositorio: EventoRepositorio,
-    private readonly pagamentoReserva: PagamentoReserva,
+    private readonly pagamentoReserva: UseCase<IniciarPagamentoReservaInputDTO, IniciarPagamentoReservaOutputDTO>,
     private readonly obterAgora: () => Date = () => new Date(),
   ) {}
 
-  public async execute(input: PromoverFilaEsperaInputDTO): Promise<Inscricao | null> {
+  public async execute(input: PromoverFilaEsperaInputDTO): Promise<PromoverFilaEsperaOutputDTO> {
     if (typeof input.lote_id !== "string" || !input.lote_id.trim()) {
       throw new Error("ID do lote é obrigatório");
     }
