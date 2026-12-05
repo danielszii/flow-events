@@ -8,6 +8,10 @@ export function createInscricaoRoutes(inscricaoControle: InscricaoControle): Rou
     "/eventos/:eventoId/lotes/:loteId/inscricoes",
     (req, res) => inscricaoControle.reservar(req, res),
   );
+  router.post(
+    "/inscricoes/:id/iniciar-pagamento",
+    (req, res) => inscricaoControle.iniciarPagamento(req, res),
+  );
   router.delete(
     "/inscricoes/:id",
     (req, res) => inscricaoControle.cancelar(req, res),

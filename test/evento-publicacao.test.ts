@@ -144,6 +144,8 @@ test("cria cupom percentual vinculado ao evento pela API", async () => {
     assert.equal(body.data.codigo, "VERAO20");
     assert.equal(body.data.percentual_desconto, 20);
     assert.equal(body.data.limite_usos, 3);
+    assert.equal(body.data.ativo, true);
+    assert.equal(body.data.expira_em, evento.data_hora_fim);
   });
 });
 

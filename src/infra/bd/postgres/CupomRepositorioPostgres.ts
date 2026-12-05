@@ -6,12 +6,12 @@ import {
 import { CupomDuplicadoError } from "../../../dominio/erros/CupomDuplicadoError";
 import { conexaoPostgres } from "./PostgresConexao";
 
-type CupomRow = Omit<CupomProps, "criado_em"> & { criado_em: Date | string };
+type CupomRow = Omit<CupomProps, "criado_em" | "expira_em"> & { criado_em: Date | string; expira_em: Date | string | null };
 
 export class CupomRepositorioPostgres implements CupomRepositorio {
   public async buscarPorEventoECodigo(evento_id: string, codigo: string): Promise<Cupom | null> {
     const resultado = await conexaoPostgres.query<CupomRow>(
-      `SELECT id, evento_id, codigo, percentual_desconto, limite_usos, criado_em
+      `SELECT id, evento_id, codigo, percentual_desconto, limite_usos, criado_em, expira_em, ativo
        FROM cupons
        WHERE evento_id = $1 AND codigo = $2
        LIMIT 1`,
@@ -25,8 +25,8 @@ export class CupomRepositorioPostgres implements CupomRepositorio {
     try {
       await conexaoPostgres.query(
         `INSERT INTO cupons (
-          id, evento_id, codigo, percentual_desconto, limite_usos, criado_em
-        ) VALUES ($1, $2, $3, $4, $5, $6)`,
+          id, evento_id, codigo, percentual_desconto, limite_usos, criado_em, expira_em, ativo
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
         [
           props.id,
           props.evento_id,
@@ -34,6 +34,8 @@ export class CupomRepositorioPostgres implements CupomRepositorio {
           props.percentual_desconto,
           props.limite_usos,
           props.criado_em,
+          props.expira_em,
+          props.ativo,
         ],
       );
     } catch (error) {
@@ -129,6 +131,8 @@ export class CupomRepositorioPostgres implements CupomRepositorio {
       codigo: row.codigo,
       percentual_desconto: row.percentual_desconto,
       limite_usos: row.limite_usos,
+      expira_em: row.expira_em === null ? null : new Date(row.expira_em).toISOString(),
+      ativo: row.ativo,
       criado_em: new Date(row.criado_em).toISOString(),
     });
   }

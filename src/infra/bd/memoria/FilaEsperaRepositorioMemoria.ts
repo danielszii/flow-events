@@ -26,11 +26,7 @@ export class FilaEsperaRepositorioMemoria implements FilaEsperaRepositorio {
 
   public async listarPorLoteEmOrdemDeEntrada(lote_id: string): Promise<FilaEspera[]> {
     return [...this.entradas.values()]
-      .filter((entrada) => entrada.lote_id === lote_id)
-      .sort((a, b) => (
-        Date.parse(a.criado_em) - Date.parse(b.criado_em)
-        || a.id.localeCompare(b.id)
-      ));
+      .filter((entrada) => entrada.lote_id === lote_id);
   }
 
   public async salvar(entrada: FilaEspera): Promise<void> {

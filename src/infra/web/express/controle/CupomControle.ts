@@ -9,6 +9,8 @@ const criarCupomSchema = z.object({
   codigo: z.string(),
   percentual_desconto: z.number().int(),
   limite_usos: z.number().int(),
+  expira_em: z.string().optional(),
+  ativo: z.boolean().optional(),
 });
 
 export class CupomControle {

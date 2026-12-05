@@ -30,8 +30,11 @@ export class CriarCupom implements UseCase<CriarCupomInputDTO, CriarCupomOutputD
       input.codigo,
       input.percentual_desconto,
       input.limite_usos,
+      undefined,
+      { expira_em: input.expira_em ?? evento.data_hora_fim, ativo: input.ativo },
     );
     await this.cupomRepositorio.salvar(cupom);
+    const { expira_em, ativo } = cupom.toPersistence();
 
     return {
       id: cupom.id,
@@ -39,6 +42,8 @@ export class CriarCupom implements UseCase<CriarCupomInputDTO, CriarCupomOutputD
       codigo: cupom.codigo,
       percentual_desconto: cupom.percentual_desconto,
       limite_usos: cupom.limite_usos,
+      expira_em,
+      ativo,
     };
   }
 }

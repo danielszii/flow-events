@@ -1,3 +1,4 @@
+import { EstadoEvento } from "../../../dominio/entidades/Evento";
 import { EventoRepositorio } from "../../../dominio/repositorios/EventoRepositorio";
 import { FilaEsperaRepositorio } from "../../../dominio/repositorios/FilaEsperaRepositorio";
 import { InscricaoRepositorio } from "../../../dominio/repositorios/InscricaoRepositorio";
@@ -24,6 +25,7 @@ export class PromoverFilaEspera implements UseCase<PromoverFilaEsperaInputDTO, P
     private readonly eventoRepositorio: EventoRepositorio,
     private readonly pagamentoReserva: UseCase<IniciarPagamentoReservaInputDTO, IniciarPagamentoReservaOutputDTO>,
     private readonly obterAgora: () => Date = () => new Date(),
+    private readonly aoFalharPagamento: (id: string, erro: unknown) => void = () => {},
   ) {}
 
   public async execute(input: PromoverFilaEsperaInputDTO): Promise<PromoverFilaEsperaOutputDTO> {
@@ -46,6 +48,9 @@ export class PromoverFilaEspera implements UseCase<PromoverFilaEsperaInputDTO, P
     if (!lote) {
       throw new Error(`Lote com ID ${loteId} não encontrado ao promover fila`);
     }
+    if (!lote.vendasAbertasEm(agora)) {
+      return null;
+    }
 
     const inscricoesDoLote = await this.inscricaoRepositorio.listarPorLote(lote.id);
     const vagasOcupadas = inscricoesDoLote.filter((inscricao) => inscricao.ocupaVagaEm(agora)).length;
@@ -56,6 +61,9 @@ export class PromoverFilaEspera implements UseCase<PromoverFilaEsperaInputDTO, P
     const evento = await this.eventoRepositorio.buscarPorId(lote.evento_id);
     if (!evento) {
       throw new Error(`Evento com ID ${lote.evento_id} não encontrado ao promover fila`);
+    }
+    if (evento.estado !== EstadoEvento.PUBLICADO) {
+      return null;
     }
 
     const entrada = entradas[0];
@@ -92,8 +100,13 @@ export class PromoverFilaEspera implements UseCase<PromoverFilaEsperaInputDTO, P
       return null;
     }
 
-    await this.pagamentoReserva.execute({ inscricao_id: inscricaoPromovida.id });
-    return await this.inscricaoRepositorio.buscarPorId(inscricaoPromovida.id)
-      ?? inscricaoPromovida;
+    try {
+      await this.pagamentoReserva.execute({ inscricao_id: inscricaoPromovida.id });
+      return await this.inscricaoRepositorio.buscarPorId(inscricaoPromovida.id)
+        ?? inscricaoPromovida;
+    } catch (erro) {
+      this.aoFalharPagamento(inscricaoPromovida.id, erro);
+      return inscricaoPromovida;
+    }
   }
 }

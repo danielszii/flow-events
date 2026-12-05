@@ -46,6 +46,8 @@ const promoverFilaEspera = new PromoverFilaEspera(
   usuarioRepositorio,
   eventoRepositorio,
   iniciarPagamentoReserva,
+  undefined,
+  (id, erro) => console.error(`Falha ao iniciar pagamento da inscrição promovida ${id}`, erro),
 );
 
 const reservarInscricao = new ReservarInscricao(

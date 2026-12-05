@@ -8,6 +8,7 @@ import { EstadoInscricao, Inscricao } from "../src/dominio/entidades/Inscricao";
 import { EstadoPagamento, Pagamento } from "../src/dominio/entidades/Pagamento";
 import { InscricaoEstadoAlteradoError } from "../src/dominio/erros/InscricaoEstadoAlteradoError";
 import { FilaEsperaRepositorioPostgres } from "../src/infra/bd/postgres/FilaEsperaRepositorioPostgres";
+import { FilaEspera } from "../src/dominio/entidades/FilaEspera";
 import { InscricaoRepositorioPostgres } from "../src/infra/bd/postgres/InscricaoRepositorioPostgres";
 import { PagamentoRepositorioPostgres } from "../src/infra/bd/postgres/PagamentoRepositorioPostgres";
 import { Cupom } from "../src/dominio/entidades/Cupom";
@@ -268,7 +269,7 @@ describe("Integração PostgreSQL", () => {
     }
   });
 
-  it("reserva e libera usos de cupom junto com inscrições no PostgreSQL", async () => {
+  it("valida e libera usos de cupom e protege a última vaga em reservas simultâneas", async () => {
     const usuarios = new UsuarioRepositorioPostgres();
     const fila = new FilaEsperaRepositorioPostgres();
     const inscricoes = new InscricaoRepositorioPostgres();
@@ -347,6 +348,60 @@ describe("Integração PostgreSQL", () => {
         preco,
       });
       assert.equal(depoisDeLiberar.tipo, "RESERVA");
+      assert.ok(depoisDeLiberar.tipo === "RESERVA");
+      depoisDeLiberar.inscricao.cancelar();
+      await inscricoes.atualizar(depoisDeLiberar.inscricao, EstadoInscricao.PENDENTE);
+
+      await conexaoPostgres.query("UPDATE cupons SET expira_em = $2 WHERE id = $1", [cupom.id, agora]);
+      const tentarReserva = (usuario: Usuario, usarCupom = false, quantidade = 1) => fila.reservarAtomica({
+        usuario_id: usuario.id,
+        evento_id: eventoId,
+        lote_id: loteId,
+        cpf: usuario.cpf,
+        quantidade_total: quantidade,
+        limite_ingressos_cpf: 2,
+        reservado_em: agora,
+        preco: usarCupom ? preco : undefined,
+      });
+      assert.equal((await tentarReserva(usuario1, true, 2)).tipo, "CUPOM_INVALIDO");
+      await conexaoPostgres.query("UPDATE lotes SET quantidade_total = 1 WHERE id = $1", [loteId]);
+      const resultados = await Promise.all([tentarReserva(usuario1), tentarReserva(usuario2)]);
+      assert.deepEqual(resultados.map((reserva) => reserva.tipo).sort(), ["FILA_ESPERA", "RESERVA"]);
+      assert.equal((await inscricoes.listarPorLote(loteId)).filter((reserva) => reserva.ocupaVagaEm(agora)).length, 1);
+
+      const reserva = resultados.find((resultado) => resultado.tipo === "RESERVA");
+      const espera = resultados.find((resultado) => resultado.tipo === "FILA_ESPERA");
+      assert.ok(reserva && espera);
+      await fila.remover(espera.entrada.id);
+      reserva.inscricao.cancelar();
+      await inscricoes.atualizar(reserva.inscricao, EstadoInscricao.PENDENTE);
+
+      const primeira = FilaEspera.fromPersistence({
+        id: `z-${eventoId.slice(0, 34)}`, usuario_id: usuario1.id,
+        evento_id: eventoId, lote_id: loteId, criado_em: agora.toISOString(),
+      });
+      const segunda = FilaEspera.fromPersistence({
+        id: `a-${eventoId.slice(0, 34)}`, usuario_id: usuario2.id,
+        evento_id: eventoId, lote_id: loteId, criado_em: agora.toISOString(),
+      });
+      await fila.salvar(primeira);
+      await fila.salvar(segunda);
+      assert.deepEqual((await fila.listarPorLoteEmOrdemDeEntrada(loteId)).map((entrada) => entrada.id), [
+        primeira.id, segunda.id,
+      ]);
+
+      const promover = (entrada: FilaEspera, usuario: Usuario) => fila.promoverAtomica({
+        entrada_id: entrada.id,
+        usuario_id: usuario.id,
+        evento_id: eventoId,
+        lote_id: loteId,
+        cpf: usuario.cpf,
+        quantidade_total: 1,
+        limite_ingressos_cpf: 2,
+        reservado_em: agora,
+      });
+      assert.equal(await promover(segunda, usuario2), null);
+      assert.equal((await promover(primeira, usuario1))?.usuario_id, usuario1.id);
     } finally {
       await conexaoPostgres.query("DELETE FROM eventos WHERE id = $1", [eventoId]);
       await conexaoPostgres.query(

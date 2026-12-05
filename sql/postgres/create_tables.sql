@@ -46,8 +46,13 @@ CREATE TABLE IF NOT EXISTS cupons (
   percentual_desconto INT NOT NULL CHECK (percentual_desconto BETWEEN 1 AND 100),
   limite_usos INT NOT NULL CHECK (limite_usos > 0),
   criado_em TIMESTAMPTZ NOT NULL,
+  expira_em TIMESTAMPTZ,
+  ativo BOOLEAN NOT NULL DEFAULT TRUE,
   CONSTRAINT uq_cupons_evento_codigo UNIQUE (evento_id, codigo)
 );
+
+ALTER TABLE cupons ADD COLUMN IF NOT EXISTS expira_em TIMESTAMPTZ;
+ALTER TABLE cupons ADD COLUMN IF NOT EXISTS ativo BOOLEAN NOT NULL DEFAULT TRUE;
 
 CREATE TABLE IF NOT EXISTS lotes (
   id VARCHAR(36) PRIMARY KEY,
@@ -125,6 +130,29 @@ ALTER TABLE fila_espera ADD COLUMN IF NOT EXISTS valor_original_centavos BIGINT;
 ALTER TABLE fila_espera ADD COLUMN IF NOT EXISTS valor_desconto_centavos BIGINT;
 ALTER TABLE fila_espera ADD COLUMN IF NOT EXISTS valor_final_centavos BIGINT;
 
+CREATE SEQUENCE IF NOT EXISTS fila_espera_ordem_seq;
+
+DO $$
+BEGIN
+  LOCK TABLE fila_espera IN ACCESS EXCLUSIVE MODE;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_attribute
+    WHERE attrelid = 'fila_espera'::regclass AND attname = 'ordem' AND NOT attisdropped
+  ) THEN
+    ALTER TABLE fila_espera ADD COLUMN ordem BIGINT;
+    -- As entradas existentes conservam a ordem antiga; as novas recebem números positivos.
+    WITH antigas AS (
+      SELECT id, row_number() OVER (ORDER BY criado_em, id) - count(*) OVER () - 1 AS ordem
+      FROM fila_espera
+    )
+    UPDATE fila_espera f SET ordem = antigas.ordem FROM antigas WHERE f.id = antigas.id;
+    ALTER TABLE fila_espera
+      ALTER COLUMN ordem SET DEFAULT nextval('fila_espera_ordem_seq'),
+      ALTER COLUMN ordem SET NOT NULL;
+    ALTER SEQUENCE fila_espera_ordem_seq OWNED BY fila_espera.ordem;
+  END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS cupom_usos (
   id VARCHAR(36) PRIMARY KEY,
   cupom_id VARCHAR(36) NOT NULL REFERENCES cupons(id) ON DELETE CASCADE,
@@ -145,7 +173,7 @@ CREATE INDEX IF NOT EXISTS idx_participacoes_subsessao_usuario
   ON participacoes_subsessoes (usuario_id, subsessao_id);
 CREATE INDEX IF NOT EXISTS idx_inscricoes_lote ON inscricoes (lote_id);
 CREATE INDEX IF NOT EXISTS idx_inscricoes_usuario ON inscricoes (usuario_id);
-CREATE INDEX IF NOT EXISTS idx_fila_espera_lote ON fila_espera (lote_id, criado_em);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_fila_espera_lote_ordem ON fila_espera (lote_id, ordem);
 CREATE INDEX IF NOT EXISTS idx_pagamentos_inscricao_estado
   ON pagamentos (inscricao_id, estado);
 CREATE INDEX IF NOT EXISTS idx_cupom_usos_cupom_estado

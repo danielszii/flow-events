@@ -3,6 +3,8 @@ export type CriarCupomInputDTO = {
   codigo: string;
   percentual_desconto: number;
   limite_usos: number;
+  expira_em?: string;
+  ativo?: boolean;
 }
 
 export type CriarCupomOutputDTO = {
@@ -11,4 +13,6 @@ export type CriarCupomOutputDTO = {
   codigo: string;
   percentual_desconto: number;
   limite_usos: number;
+  expira_em: string | null;
+  ativo: boolean;
 }

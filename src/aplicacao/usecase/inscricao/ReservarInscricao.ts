@@ -106,6 +106,9 @@ export class ReservarInscricao implements UseCase<ReservarInscricaoInputDTO, Res
           "Cupom inválido para este evento",
         );
       }
+      if (!cupom.podeAplicarEm(agora)) {
+        throw new ReservaInscricaoError("CUPOM_INVALIDO", "Cupom inativo ou vencido");
+      }
       cupomId = cupom.id;
       percentualDesconto = cupom.percentual_desconto;
     }
@@ -182,6 +185,9 @@ export class ReservarInscricao implements UseCase<ReservarInscricaoInputDTO, Res
         "LIMITE_CPF_EXCEDIDO",
         "O limite de ingressos por CPF para este evento foi atingido",
       );
+    }
+    if (resultado.tipo === "CUPOM_INVALIDO") {
+      throw new ReservaInscricaoError("CUPOM_INVALIDO", "Cupom inativo ou vencido");
     }
     if (resultado.tipo === "CUPOM_SEM_USOS") {
       throw new ReservaInscricaoError(

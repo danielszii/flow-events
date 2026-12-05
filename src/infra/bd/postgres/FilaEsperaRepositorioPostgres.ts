@@ -45,7 +45,7 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
               cupom_id, valor_original_centavos, valor_desconto_centavos, valor_final_centavos
        FROM fila_espera
        WHERE lote_id = $1
-       ORDER BY criado_em ASC, id ASC`,
+       ORDER BY ordem ASC`,
       [lote_id]
     );
 
@@ -155,7 +155,7 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
           `SELECT id
            FROM fila_espera
            WHERE lote_id = $1
-           ORDER BY criado_em ASC, id ASC
+           ORDER BY ordem ASC
            LIMIT 1
            FOR UPDATE`,
           [input.lote_id],
@@ -181,16 +181,17 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
             input.reservado_em,
             input.preco,
           );
-          const cupomReservado = await this.reservarUsoCupom(
+          const erroCupom = await this.reservarUsoCupom(
             client,
             input.preco?.cupom_id,
             input.evento_id,
             "FILA_ESPERA",
             entrada.id,
+            input.reservado_em,
           );
-          if (!cupomReservado) {
+          if (erroCupom) {
             await client.query("ROLLBACK");
-            return { tipo: "CUPOM_SEM_USOS" };
+            return { tipo: erroCupom };
           }
           await client.query(
             `INSERT INTO fila_espera (
@@ -221,16 +222,17 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
           input.reservado_em,
           input.preco,
         );
-        const cupomReservado = await this.reservarUsoCupom(
+        const erroCupom = await this.reservarUsoCupom(
           client,
           input.preco?.cupom_id,
           input.evento_id,
           "INSCRICAO",
           inscricao.id,
+          input.reservado_em,
         );
-        if (!cupomReservado) {
+        if (erroCupom) {
           await client.query("ROLLBACK");
-          return { tipo: "CUPOM_SEM_USOS" };
+          return { tipo: erroCupom };
         }
         await client.query(
           `INSERT INTO inscricoes (
@@ -284,7 +286,7 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
                 cupom_id, valor_original_centavos, valor_desconto_centavos, valor_final_centavos
          FROM fila_espera
          WHERE lote_id = $1
-         ORDER BY criado_em ASC, id ASC
+         ORDER BY ordem ASC
          LIMIT 1
          FOR UPDATE`,
         [input.lote_id],
@@ -405,15 +407,18 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
     evento_id: string,
     referencia_tipo: "INSCRICAO" | "FILA_ESPERA",
     referencia_id: string,
-  ): Promise<boolean> {
-    if (!cupom_id) return true;
+    reservadoEm: Date,
+  ): Promise<"CUPOM_INVALIDO" | "CUPOM_SEM_USOS" | null> {
+    if (!cupom_id) return null;
 
     const cupom = await client.query<{ limite_usos: number }>(
       `SELECT limite_usos FROM cupons
-       WHERE id = $1 AND evento_id = $2 FOR UPDATE`,
-      [cupom_id, evento_id],
+       WHERE id = $1 AND evento_id = $2 AND ativo
+         AND (expira_em IS NULL OR expira_em > $3)
+       FOR UPDATE`,
+      [cupom_id, evento_id, reservadoEm],
     );
-    if (!cupom.rows[0]) return false;
+    if (!cupom.rows[0]) return "CUPOM_INVALIDO";
 
     const usos = await client.query<{ quantidade: string }>(
       `SELECT COUNT(*)::text AS quantidade FROM cupom_usos
@@ -421,7 +426,7 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
       [cupom_id],
     );
     if (Number(usos.rows[0]?.quantidade ?? 0) >= cupom.rows[0].limite_usos) {
-      return false;
+      return "CUPOM_SEM_USOS";
     }
 
     await client.query(
@@ -430,7 +435,7 @@ export class FilaEsperaRepositorioPostgres implements FilaEsperaRepositorio {
        ) VALUES ($1, $2, $3, $4, 'RESERVADO', clock_timestamp())`,
       [crypto.randomUUID(), cupom_id, referencia_tipo, referencia_id],
     );
-    return true;
+    return null;
   }
 
   private precoDaEntrada(entrada: FilaEsperaRow): PrecoInscricao | undefined {

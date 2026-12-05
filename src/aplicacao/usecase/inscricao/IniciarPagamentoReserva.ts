@@ -31,6 +31,9 @@ export class IniciarPagamentoReserva implements UseCase<IniciarPagamentoReservaI
     if (!inscricao) {
       throw new InscricaoNaoEncontradaError(inscricaoId);
     }
+    if (inscricao.estado === EstadoInscricao.CANCELADA || inscricao.estado === EstadoInscricao.EXPIRADA) {
+      throw new InscricaoInvalidaError("A inscrição cancelada ou expirada não pode iniciar pagamento");
+    }
 
     const lote = await this.loteRepositorio.buscarPorId(inscricao.lote_id);
     if (!lote) {

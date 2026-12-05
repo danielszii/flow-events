@@ -1,3 +1,4 @@
+import { lerDataHoraISO } from "../validacoes/DataHoraISO";
 import { CupomInvalidoError } from "../erros/CupomInvalidoError";
 
 export type CupomProps = {
@@ -7,6 +8,8 @@ export type CupomProps = {
   percentual_desconto: number;
   limite_usos: number;
   criado_em: string;
+  expira_em: string | null;
+  ativo: boolean;
 }
 
 export class Cupom {
@@ -18,6 +21,7 @@ export class Cupom {
     percentual_desconto: number,
     limite_usos: number,
     criadoEm: Date = new Date(),
+    validade: { expira_em?: string; ativo?: boolean } = {},
   ): Cupom {
     const eventoId = typeof evento_id === "string" ? evento_id.trim() : "";
     const codigoNormalizado = typeof codigo === "string" ? codigo.trim().toUpperCase() : "";
@@ -43,6 +47,11 @@ export class Cupom {
       throw new CupomInvalidoError("Data de criação inválida");
     }
 
+    const expiraEm = validade.expira_em === undefined ? null : lerDataHoraISO(validade.expira_em);
+    if (validade.expira_em !== undefined && (expiraEm === null || expiraEm <= criadoEm.getTime())) {
+      throw new CupomInvalidoError("A validade deve ser posterior à criação do cupom");
+    }
+
     return new Cupom({
       id: crypto.randomUUID(),
       evento_id: eventoId,
@@ -50,7 +59,14 @@ export class Cupom {
       percentual_desconto,
       limite_usos,
       criado_em: criadoEm.toISOString(),
+      expira_em: expiraEm === null ? null : new Date(expiraEm).toISOString(),
+      ativo: validade.ativo ?? true,
     });
+  }
+
+  public podeAplicarEm(data: Date): boolean {
+    return this.props.ativo
+      && (this.props.expira_em === null || data.getTime() < Date.parse(this.props.expira_em));
   }
 
   public static fromPersistence(props: CupomProps): Cupom {

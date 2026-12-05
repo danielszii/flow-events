@@ -114,12 +114,8 @@ function criarContexto(precoLote = 50, falharPersistenciaPagamento = false) {
         entrada.usuario_id === usuarioId && entrada.lote_id === loteId
       )) ?? null
     ),
-    listarPorLoteEmOrdemDeEntrada: async (loteId) => [...entradasFila]
-      .filter((entrada) => entrada.lote_id === loteId)
-      .sort((a, b) => (
-        Date.parse(a.criado_em) - Date.parse(b.criado_em)
-        || a.id.localeCompare(b.id)
-      )),
+    listarPorLoteEmOrdemDeEntrada: async (loteId) => entradasFila
+      .filter((entrada) => entrada.lote_id === loteId),
     salvar: async (entrada) => { entradasFila.push(entrada); },
     remover: async (id) => {
       const index = entradasFila.findIndex((entrada) => entrada.id === id);
@@ -192,13 +188,7 @@ function criarContexto(precoLote = 50, falharPersistenciaPagamento = false) {
       return { tipo: "RESERVA", inscricao };
     },
     promoverAtomica: async (input) => {
-      const filaOrdenada = entradasFila
-        .filter((entrada) => entrada.lote_id === input.lote_id)
-        .sort((a, b) => (
-          Date.parse(a.criado_em) - Date.parse(b.criado_em)
-          || a.id.localeCompare(b.id)
-        ));
-      const primeiraEntrada = filaOrdenada[0];
+      const primeiraEntrada = entradasFila.find((entrada) => entrada.lote_id === input.lote_id);
       if (!primeiraEntrada || primeiraEntrada.id !== input.entrada_id) return null;
       const index = entradasFila.findIndex((entrada) => entrada.id === primeiraEntrada.id);
 
@@ -250,8 +240,10 @@ function criarContexto(precoLote = 50, falharPersistenciaPagamento = false) {
   };
   const pagamentoRepositorio = new PagamentoRepositorioMemoria(inscricaoRepositorio);
   if (falharPersistenciaPagamento) {
-    pagamentoRepositorio.salvar = async () => {
-      throw new Error("Falha ao salvar o pagamento");
+    const salvar = pagamentoRepositorio.salvar.bind(pagamentoRepositorio);
+    pagamentoRepositorio.salvar = async (pagamento) => {
+      pagamentoRepositorio.salvar = salvar;
+      throw new Error(`Falha ao salvar o pagamento ${pagamento.id}`);
     };
   }
   const criarPagamento = new CriarPagamento(
@@ -369,6 +361,24 @@ test("aplica cupom percentual ao preço e reserva o uso até o pagamento", async
     lote_id: contexto.lote.id,
     cupom_codigo: cupom.codigo,
   }), "CUPOM_SEM_USOS");
+});
+
+test("rejeita cupom inativo ou vencido no instante da reserva", async () => {
+  const contexto = criarContexto();
+  const criadoEm = new Date(agora.getTime() - 60_000);
+  const inativo = Cupom.create(contexto.evento.id, "INATIVO", 20, 1, criadoEm, { ativo: false });
+  const vencido = Cupom.create(contexto.evento.id, "VENCIDO", 20, 1, criadoEm, { expira_em: agora.toISOString() });
+
+  for (const cupom of [inativo, vencido]) {
+    await contexto.cupomRepositorio.salvar(cupom);
+    await esperarErro(contexto.useCase.execute({
+      usuario_id: contexto.usuario.id,
+      evento_id: contexto.evento.id,
+      lote_id: contexto.lote.id,
+      cupom_codigo: cupom.codigo,
+    }), "CUPOM_INVALIDO");
+  }
+  assert.equal(contexto.inscricoes.length, 0);
 });
 
 test("rejeita cupom cadastrado para outro evento", async () => {
@@ -686,7 +696,7 @@ test("promove a primeira pessoa da fila após cancelamento e cria uma reserva", 
     contexto.lote.id,
     new Date("2030-01-15T11:52:00Z"),
   );
-  contexto.entradasFila.push(entradaSeguinte, primeiraEntrada);
+  contexto.entradasFila.push(primeiraEntrada, entradaSeguinte);
 
   const resultado = await new CancelarInscricao(
     contexto.inscricaoRepositorio,
@@ -703,6 +713,26 @@ test("promove a primeira pessoa da fila após cancelamento e cria uma reserva", 
   assert.equal(promovida?.expira_em, "2030-01-15T12:10:00.000Z");
   assert.ok(await contexto.pagamentoRepositorio
     .buscarPorChaveIdempotencia(`reserva-${inscricaoPromovidaId}`));
+});
+
+test("mantém a entrada na fila quando o evento é cancelado ou a venda acaba", async () => {
+  for (const motivo of ["evento cancelado", "venda encerrada"]) {
+    const contexto = criarContexto();
+    const entrada = FilaEspera.create(contexto.usuario.id, contexto.evento.id, contexto.lote.id, agora);
+    await contexto.filaEsperaRepositorio.salvar(entrada);
+    if (motivo === "evento cancelado") {
+      contexto.evento.cancelar();
+    } else {
+      contexto.lotes.set(contexto.lote.id, Lote.fromPersistence({
+        ...contexto.lote.toPersistence(),
+        data_hora_fim_venda: agora.toISOString(),
+      }));
+    }
+
+    assert.equal(await contexto.promotorFilaEspera.execute({ lote_id: contexto.lote.id }), null, motivo);
+    assert.deepEqual(contexto.entradasFila.map(({ id }) => id), [entrada.id]);
+    assert.equal(contexto.inscricoes.length, 0);
+  }
 });
 
 test("promove da fila ao cancelar uma reserva pendente já expirada", async () => {
@@ -785,7 +815,7 @@ function adicionarFilaComPrimeiraPessoaInelegivel(
     contexto.lote.id,
     new Date("2030-01-15T11:53:00.000Z"),
   );
-  contexto.entradasFila.push(seguinte, primeira);
+  contexto.entradasFila.push(primeira, seguinte);
   return { primeira, seguinte };
 }
 
@@ -827,7 +857,7 @@ test("nova reserva entra no fim da fila se a primeira pessoa estiver inelegível
   );
 });
 
-test("ordena entradas com o mesmo horário por ID de forma determinística", async () => {
+test("preserva a ordem de entrada quando os horários são iguais", async () => {
   const repositorio = new FilaEsperaRepositorioMemoria();
   const criadoEm = "2030-01-15T11:52:00.000Z";
   await repositorio.salvar(FilaEspera.fromPersistence({
@@ -847,7 +877,7 @@ test("ordena entradas com o mesmo horário por ID de forma determinística", asy
 
   const fila = await repositorio.listarPorLoteEmOrdemDeEntrada("lote-1");
 
-  assert.deepEqual(fila.map((entrada) => entrada.id), ["entrada-a", "entrada-z"]);
+  assert.deepEqual(fila.map((entrada) => entrada.id), ["entrada-z", "entrada-a"]);
 });
 
 test("repositório em memória impede promover diretamente quem não está na frente", async () => {
@@ -977,7 +1007,7 @@ test("não permite inserir o mesmo usuário duas vezes na fila do lote", async (
   assert.equal(contexto.entradasFila.length, 1);
 });
 
-test("lista a fila em ordem de chegada e desempata por ID", async () => {
+test("lista apenas as entradas do lote na ordem em que foram salvas", async () => {
   const repositorio = new FilaEsperaRepositorioMemoria();
   const primeiro = FilaEspera.create(
     "usuario-primeiro",
@@ -1011,8 +1041,9 @@ test("lista a fila em ordem de chegada e desempata por ID", async () => {
 
   const entradas = await repositorio.listarPorLoteEmOrdemDeEntrada("lote");
   assert.deepEqual(entradas.map((entrada) => entrada.id), [
+    segundo.id,
+    terceiro.id,
     primeiro.id,
-    ...[segundo.id, terceiro.id].sort(),
   ]);
 });
 
@@ -1283,7 +1314,7 @@ test("HTTP confirma uma reserva gratuita sem criar cobrança", async (t) => {
   assert.equal(body.data.pagamento, null);
 });
 
-test("falha ao persistir o pagamento deixa a reserva pendente até a expiração", async (t) => {
+test("falha ao persistir pagamento permite retomar a mesma reserva por HTTP", async (t) => {
   const contexto = criarContexto(50, true);
   const app = express();
   app.use(express.json());
@@ -1314,12 +1345,39 @@ test("falha ao persistir o pagamento deixa a reserva pendente até a expiração
         body: JSON.stringify({ usuario_id: contexto.usuario.id }),
       },
     );
-    assert.equal(response.status, 500);
+    assert.equal(response.status, 201);
+    const body = await response.json();
+    assert.equal(body.data.id, contexto.inscricoes[0].id);
+    assert.equal(body.data.pagamento_id, null);
+    assert.equal(await contexto.pagamentoRepositorio.buscarPendentePorInscricao(body.data.id), null);
+
+    const retomar = await fetch(`http://127.0.0.1:${address.port}${body.retomar_pagamento}`, { method: "POST" });
+    assert.equal(retomar.status, 200);
+    const resultado = await retomar.json();
+    assert.equal(resultado.data.pagamento.estado, "PENDENTE");
+    const repetida = await fetch(`http://127.0.0.1:${address.port}${body.retomar_pagamento}`, { method: "POST" });
+    assert.equal(repetida.status, 200);
+    assert.equal((await repetida.json()).data.pagamento.id, resultado.data.pagamento.id);
   } finally {
     console.error = originalConsoleError;
   }
 
   assert.equal(contexto.inscricoes.length, 1);
   assert.equal(contexto.inscricoes[0].estado, "PENDENTE");
-  assert.equal(await contexto.pagamentoRepositorio.buscarPendentePorInscricao(contexto.inscricoes[0].id), null);
+});
+
+test("falha no pagamento da promoção preserva a inscrição promovida e permite retomada", async () => {
+  const contexto = criarContexto(50, true);
+  const entrada = FilaEspera.create(contexto.usuario.id, contexto.evento.id, contexto.lote.id, agora);
+  await contexto.filaEsperaRepositorio.salvar(entrada);
+
+  const promovida = await contexto.promotorFilaEspera.execute({ lote_id: contexto.lote.id });
+  assert.ok(promovida);
+  assert.equal(promovida.estado, "PENDENTE");
+  assert.equal(contexto.entradasFila.length, 0);
+  assert.equal(await contexto.pagamentoRepositorio.buscarPendentePorInscricao(promovida.id), null);
+
+  const resultado = await contexto.pagamentoReserva.execute({ inscricao_id: promovida.id });
+  assert.equal(resultado.pagamento?.estado, "PENDENTE");
+  assert.equal((await contexto.pagamentoRepositorio.buscarPendentePorInscricao(promovida.id))?.id, resultado.pagamento?.id);
 });

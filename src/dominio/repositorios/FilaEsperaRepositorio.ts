@@ -17,6 +17,7 @@ export type ReservaAtomicaResultado =
   | { tipo: "FILA_ESPERA"; entrada: FilaEspera }
   | { tipo: "JA_NA_FILA" }
   | { tipo: "LIMITE_CPF_EXCEDIDO" }
+  | { tipo: "CUPOM_INVALIDO" }
   | { tipo: "CUPOM_SEM_USOS" };
 
 export type PromocaoAtomicaInput = {

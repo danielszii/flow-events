@@ -55,9 +55,20 @@ export class InscricaoControle {
       });
 
       const aguardandoFila = reserva.tipo === "FILA_ESPERA";
-      const pagamento = aguardandoFila
-        ? null
-        : await this.pagamentoReserva.execute({ inscricao_id: reserva.id });
+      let pagamento: IniciarPagamentoReservaOutputDTO | null = null;
+      if (!aguardandoFila) {
+        try {
+          pagamento = await this.pagamentoReserva.execute({ inscricao_id: reserva.id });
+        } catch (error) {
+          console.error(`Falha ao iniciar pagamento da inscrição ${reserva.id}`, error);
+          res.status(201).json({
+            data: { ...reserva, pagamento_id: null, pagamento: null },
+            message: "Reserva criada. Retome o pagamento desta inscrição antes do vencimento.",
+            retomar_pagamento: `/inscricoes/${reserva.id}/iniciar-pagamento`,
+          });
+          return;
+        }
+      }
       const inscricao = {
         ...reserva,
         estado: pagamento?.inscricao_estado ?? reserva.estado,
@@ -91,6 +102,30 @@ export class InscricaoControle {
         return;
       }
 
+      console.error(error);
+      res.status(500).json({ error: "Internal server error" });
+    }
+  }
+
+  public async iniciarPagamento(req: Request, res: Response): Promise<void> {
+    const id = req.params.id;
+    if (typeof id !== "string" || !id.trim()) {
+      res.status(400).json({ error: "ID da inscrição inválido" });
+      return;
+    }
+
+    try {
+      const resultado = await this.pagamentoReserva.execute({ inscricao_id: id.trim() });
+      res.status(200).json({ data: resultado });
+    } catch (error) {
+      if (error instanceof InscricaoNaoEncontradaError) {
+        res.status(404).json({ error: error.message });
+        return;
+      }
+      if (error instanceof CriarPagamentoError || error instanceof InscricaoInvalidaError) {
+        res.status(409).json({ error: error.message });
+        return;
+      }
       console.error(error);
       res.status(500).json({ error: "Internal server error" });
     }
