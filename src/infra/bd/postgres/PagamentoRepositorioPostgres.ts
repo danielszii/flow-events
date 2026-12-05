@@ -16,8 +16,7 @@ type PagamentoRow = Omit<
 export class PagamentoRepositorioPostgres implements PagamentoRepositorio {
   public async buscarPorId(id: string): Promise<Pagamento | null> {
     const result = await conexaoPostgres.query<PagamentoRow>(
-      `SELECT id, inscricao_id, valor_centavos, moeda, estado, provedor,
-              provedor_pagamento_id, chave_idempotencia, url_pagamento,
+      `SELECT id, inscricao_id, valor_centavos, moeda, estado, chave_idempotencia,
               criado_em, atualizado_em, pago_em
        FROM pagamentos WHERE id = $1 LIMIT 1`,
       [id],
@@ -27,8 +26,7 @@ export class PagamentoRepositorioPostgres implements PagamentoRepositorio {
 
   public async buscarPorChaveIdempotencia(chave: string): Promise<Pagamento | null> {
     const result = await conexaoPostgres.query<PagamentoRow>(
-      `SELECT id, inscricao_id, valor_centavos, moeda, estado, provedor,
-              provedor_pagamento_id, chave_idempotencia, url_pagamento,
+      `SELECT id, inscricao_id, valor_centavos, moeda, estado, chave_idempotencia,
               criado_em, atualizado_em, pago_em
        FROM pagamentos WHERE chave_idempotencia = $1 LIMIT 1`,
       [chave],
@@ -38,8 +36,7 @@ export class PagamentoRepositorioPostgres implements PagamentoRepositorio {
 
   public async buscarPendentePorInscricao(inscricao_id: string): Promise<Pagamento | null> {
     const result = await conexaoPostgres.query<PagamentoRow>(
-      `SELECT id, inscricao_id, valor_centavos, moeda, estado, provedor,
-              provedor_pagamento_id, chave_idempotencia, url_pagamento,
+      `SELECT id, inscricao_id, valor_centavos, moeda, estado, chave_idempotencia,
               criado_em, atualizado_em, pago_em
        FROM pagamentos
        WHERE inscricao_id = $1 AND estado = $2
@@ -49,79 +46,25 @@ export class PagamentoRepositorioPostgres implements PagamentoRepositorio {
     return result.rows[0] ? this.toEntity(result.rows[0]) : null;
   }
 
-  public async buscarPorReferenciaDoProvedor(
-    provedor: string,
-    referencia: string,
-  ): Promise<Pagamento | null> {
-    const result = await conexaoPostgres.query<PagamentoRow>(
-      `SELECT id, inscricao_id, valor_centavos, moeda, estado, provedor,
-              provedor_pagamento_id, chave_idempotencia, url_pagamento,
-              criado_em, atualizado_em, pago_em
-       FROM pagamentos
-       WHERE provedor = $1 AND provedor_pagamento_id = $2
-       LIMIT 1`,
-      [provedor, referencia],
-    );
-    return result.rows[0] ? this.toEntity(result.rows[0]) : null;
-  }
-
   public async salvar(pagamento: Pagamento): Promise<void> {
     const props = pagamento.toPersistence();
     await conexaoPostgres.query(
       `INSERT INTO pagamentos (
-        id, inscricao_id, valor_centavos, moeda, estado, provedor,
-        provedor_pagamento_id, chave_idempotencia, url_pagamento,
+        id, inscricao_id, valor_centavos, moeda, estado, chave_idempotencia,
         criado_em, atualizado_em, pago_em
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
       [
         props.id,
         props.inscricao_id,
         props.valor_centavos,
         props.moeda,
         props.estado,
-        props.provedor,
-        props.provedor_pagamento_id,
         props.chave_idempotencia,
-        props.url_pagamento,
         props.criado_em,
         props.atualizado_em,
         props.pago_em,
       ],
     );
-  }
-
-  public async atualizar(pagamento: Pagamento): Promise<void> {
-    const props = pagamento.toPersistence();
-    const result = await conexaoPostgres.query(
-      `UPDATE pagamentos SET
-        estado = $1, provedor = $2, provedor_pagamento_id = $3,
-        url_pagamento = $4, atualizado_em = $5, pago_em = $6
-       WHERE id = $7`,
-      [
-        props.estado,
-        props.provedor,
-        props.provedor_pagamento_id,
-        props.url_pagamento,
-        props.atualizado_em,
-        props.pago_em,
-        props.id,
-      ],
-    );
-    if ((result.rowCount ?? 0) === 0) {
-      throw new Error(`Pagamento com ID ${props.id} não encontrado`);
-    }
-  }
-
-  public async recusarPagamentoPendente(pagamento: Pagamento): Promise<void> {
-    const props = pagamento.toPersistence();
-    const result = await conexaoPostgres.query(
-      `UPDATE pagamentos SET estado = $1, atualizado_em = $2
-       WHERE id = $3 AND estado = $4`,
-      [props.estado, props.atualizado_em, props.id, EstadoPagamento.PENDENTE],
-    );
-    if ((result.rowCount ?? 0) === 0) {
-      throw new PagamentoInvalidoError(`Pagamento ${props.id} não está mais pendente`);
-    }
   }
 
   public async confirmarPagamentoAtomico(
@@ -228,10 +171,7 @@ export class PagamentoRepositorioPostgres implements PagamentoRepositorio {
       valor_centavos: Number(row.valor_centavos),
       moeda: row.moeda,
       estado: row.estado as EstadoPagamento,
-      provedor: row.provedor,
-      provedor_pagamento_id: row.provedor_pagamento_id,
       chave_idempotencia: row.chave_idempotencia,
-      url_pagamento: row.url_pagamento,
       criado_em: this.toIsoString(row.criado_em),
       atualizado_em: this.toIsoString(row.atualizado_em),
       pago_em: row.pago_em === null ? null : this.toIsoString(row.pago_em),

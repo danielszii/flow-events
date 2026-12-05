@@ -1,7 +1,7 @@
-﻿{
+{
   "info": {
     "name": "Flow Events",
-    "description": "Demonstração acadêmica. Execute Criar Usuário → Criar Evento → Publicar Evento → Criar Lote Pago → Reservar Inscrição → Aprovar Pagamento → Consultar Pagamento. Os IDs são preenchidos automaticamente. Para iniciar em desenvolvimento, configure PAGAMENTO_MANUAL_HABILITADO=true.",
+    "description": "Demonstração acadêmica. Execute Criar Usuário → Criar Evento → Publicar Evento → Criar Lote Pago → Reservar Inscrição → Aprovar Pagamento → Gerar QR Code → Registrar Presença → Baixar Certificado. Os IDs são preenchidos automaticamente. Para iniciar em desenvolvimento, configure PAGAMENTO_MANUAL_HABILITADO=true.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -528,6 +528,50 @@
                 }
               }
             }
+          }
+        }
+      ]
+    },
+    {
+      "name": "credenciamento",
+      "item": [
+        {
+          "name": "Gerar QR Code",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/inscricoes/{{inscricao_id}}/qr-code",
+            "description": "O PNG contém o ID da inscrição confirmada."
+          }
+        },
+        {
+          "name": "Registrar Presença",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/credenciamento",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"codigo\": \"{{inscricao_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "O Postman envia o mesmo código gravado no QR. Uma inscrição só registra presença uma vez."
+          }
+        },
+        {
+          "name": "Baixar Certificado",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/inscricoes/{{inscricao_id}}/certificado",
+            "description": "Retorna o certificado em PDF após o credenciamento."
           }
         }
       ]

@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "tsx --test test/lote.test.ts test/inscricao.test.ts test/evento-publicacao.test.ts test/reservar-inscricao.test.ts test/inscricao-processamento.test.ts test/cancelar-inscricao.test.ts test/repositorios-memoria.test.ts test/pagamento.test.ts test/criar-pagamento.test.ts test/confirmar-pagamento-manual.test.ts test/criar-pagamento-http.test.ts",
+    "test": "tsx --test test/lote.test.ts test/inscricao.test.ts test/evento-publicacao.test.ts test/reservar-inscricao.test.ts test/inscricao-processamento.test.ts test/cancelar-inscricao.test.ts test/repositorios-memoria.test.ts test/pagamento.test.ts test/criar-pagamento.test.ts test/confirmar-pagamento-manual.test.ts test/criar-pagamento-http.test.ts test/credenciamento.test.ts",
     "dev": "tsx watch src/server.ts"
   },
   "keywords": [],
@@ -16,14 +16,16 @@
     "@types/express": "^5.0.1",
     "@types/node": "^22.15.11",
     "@types/pg": "^8.23.1",
+    "@types/qrcode": "^1.5.6",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3"
   },
   "dependencies": {
     "cors": "^2.8.5",
     "express": "^5.1.0",
-    "mysql2": "^3.14.1",
+    "pdf-lib": "^1.17.1",
     "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
     "zod": "^3.24.4"
   }
 }

@@ -173,6 +173,15 @@ export class Inscricao {
     this.props.estado = EstadoInscricao.CANCELADA;
   }
 
+  public codigoCredenciamento(): string {
+    this.exigirEstado(EstadoInscricao.CONFIRMADA);
+    return this.id;
+  }
+
+  public validarEmissaoCertificado(): void {
+    this.exigirEstado(EstadoInscricao.ATENDIDA);
+  }
+
   public registrarPresenca(): void {
     this.exigirEstado(EstadoInscricao.CONFIRMADA);
     this.props.estado = EstadoInscricao.ATENDIDA;

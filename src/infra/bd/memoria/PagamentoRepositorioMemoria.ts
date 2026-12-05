@@ -28,16 +28,6 @@ export class PagamentoRepositorioMemoria implements PagamentoRepositorio {
     return pagamento ? Pagamento.fromPersistence({ ...pagamento }) : null;
   }
 
-  public async buscarPorReferenciaDoProvedor(
-    provedor: string,
-    referencia: string,
-  ): Promise<Pagamento | null> {
-    const pagamento = [...this.pagamentos.values()].find((item) => (
-      item.provedor === provedor && item.provedor_pagamento_id === referencia
-    ));
-    return pagamento ? Pagamento.fromPersistence({ ...pagamento }) : null;
-  }
-
   public async salvar(pagamento: Pagamento): Promise<void> {
     if (this.pagamentos.has(pagamento.id)) {
       throw new Error(`Pagamento com ID ${pagamento.id} já existe`);
@@ -52,27 +42,6 @@ export class PagamentoRepositorioMemoria implements PagamentoRepositorio {
       throw new PagamentoInvalidoError(
         `A inscrição ${pagamento.inscricao_id} já possui pagamento pendente`,
       );
-    }
-
-    this.pagamentos.set(pagamento.id, pagamento.toPersistence());
-  }
-
-  public async atualizar(pagamento: Pagamento): Promise<void> {
-    if (!this.pagamentos.has(pagamento.id)) {
-      throw new Error(`Pagamento com ID ${pagamento.id} não encontrado`);
-    }
-
-    this.pagamentos.set(pagamento.id, pagamento.toPersistence());
-  }
-
-  public async recusarPagamentoPendente(pagamento: Pagamento): Promise<void> {
-    const pagamentoSalvo = this.pagamentos.get(pagamento.id);
-    if (
-      !pagamentoSalvo
-      || pagamentoSalvo.estado !== EstadoPagamento.PENDENTE
-      || pagamento.estado !== EstadoPagamento.RECUSADO
-    ) {
-      throw new PagamentoInvalidoError(`Pagamento ${pagamento.id} não está pendente`);
     }
 
     this.pagamentos.set(pagamento.id, pagamento.toPersistence());

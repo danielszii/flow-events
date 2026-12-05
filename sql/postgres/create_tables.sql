@@ -92,17 +92,12 @@ CREATE TABLE IF NOT EXISTS pagamentos (
   valor_centavos BIGINT NOT NULL CHECK (valor_centavos > 0),
   moeda CHAR(3) NOT NULL,
   estado VARCHAR(20) NOT NULL CHECK (
-    estado IN ('PENDENTE', 'APROVADO', 'RECUSADO', 'CANCELADO', 'ESTORNADO')
+    estado IN ('PENDENTE', 'APROVADO')
   ),
-  provedor VARCHAR(100),
-  provedor_pagamento_id VARCHAR(255),
   chave_idempotencia VARCHAR(255) NOT NULL UNIQUE,
-  url_pagamento TEXT,
   criado_em TIMESTAMPTZ NOT NULL,
   atualizado_em TIMESTAMPTZ NOT NULL,
-  pago_em TIMESTAMPTZ,
-  CONSTRAINT uq_pagamentos_provedor_referencia
-    UNIQUE (provedor, provedor_pagamento_id)
+  pago_em TIMESTAMPTZ
 );
 
 CREATE INDEX IF NOT EXISTS idx_inscricoes_ativas_lote

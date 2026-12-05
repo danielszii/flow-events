@@ -17,6 +17,10 @@ import { PagamentoControle } from "../../infra/web/express/controle/PagamentoCon
 import { AgendadorExpiracaoInscricoes } from "../../infra/worker/AgendadorExpiracaoInscricoes";
 import { IniciarPagamentoReserva } from "../../aplicacao/usecase/inscricao/IniciarPagamentoReserva";
 import { CupomRepositorioPostgres } from "../../infra/bd/postgres/CupomRepositorioPostgres";
+import { CredenciamentoControle } from "../../infra/web/express/controle/CredenciamentoControle";
+import { ObterQrCodeInscricao } from "../../aplicacao/usecase/inscricao/ObterQrCodeInscricao";
+import { RegistrarPresenca } from "../../aplicacao/usecase/inscricao/RegistrarPresenca";
+import { ObterDadosCertificado } from "../../aplicacao/usecase/inscricao/ObterDadosCertificado";
 
 const usuarioRepositorio = new UsuarioRepositorioPostgres();
 const eventoRepositorio = new EventoRepositorioPostgres();
@@ -81,7 +85,12 @@ export const inscricaoControle = new InscricaoControle(
   iniciarPagamentoReserva,
 );
 export const pagamentoControle = new PagamentoControle(
-  criarPagamento,
   consultarPagamentoStatus,
   confirmarPagamentoManual,
+);
+
+export const credenciamentoControle = new CredenciamentoControle(
+  new ObterQrCodeInscricao(inscricaoRepositorio),
+  new RegistrarPresenca(inscricaoRepositorio),
+  new ObterDadosCertificado(inscricaoRepositorio, usuarioRepositorio, eventoRepositorio),
 );

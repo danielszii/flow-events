@@ -15,8 +15,11 @@ import { SubsessaoControle } from "../controle/SubsessaoControle";
 import { createSubsessaoRoutes } from "./SubsessaoRoutes";
 import { ParticipacaoSubsessaoControle } from "../controle/ParticipacaoSubsessaoControle";
 import { createParticipacaoSubsessaoRoutes } from "./ParticipacaoSubsessaoRoutes";
+import { CredenciamentoControle } from "../controle/CredenciamentoControle";
+import { createCredenciamentoRoutes } from "./CredenciamentoRoutes";
 
 type RouteControllers = {
+  credenciamentoControle: CredenciamentoControle;
   eventoControle: EventoControle;
   cupomControle: CupomControle;
   subsessaoControle: SubsessaoControle;
@@ -38,6 +41,7 @@ export function createRoutes(controllers: RouteControllers): Router {
   ));
   router.use(createInscricaoRoutes(controllers.inscricaoControle));
   router.use(createPagamentoRoutes(controllers.pagamentoControle));
+  router.use(createCredenciamentoRoutes(controllers.credenciamentoControle));
   router.use(createLoteRoutes(controllers.loteControle));
   router.use(createUsuarioRoutes(controllers.usuarioControle));
 

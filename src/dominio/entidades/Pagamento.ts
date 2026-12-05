@@ -3,6 +3,7 @@ import { PagamentoInvalidoError } from "../erros/PagamentoInvalidoError";
 export enum EstadoPagamento {
   PENDENTE = "PENDENTE",
   APROVADO = "APROVADO",
+  // Estados mantidos para consultar registros de versões anteriores.
   RECUSADO = "RECUSADO",
   CANCELADO = "CANCELADO",
   ESTORNADO = "ESTORNADO",
@@ -14,10 +15,7 @@ export type PagamentoProps = {
   valor_centavos: number;
   moeda: string;
   estado: EstadoPagamento;
-  provedor: string | null;
-  provedor_pagamento_id: string | null;
   chave_idempotencia: string;
-  url_pagamento: string | null;
   criado_em: string;
   atualizado_em: string;
   pago_em: string | null;
@@ -56,10 +54,7 @@ export class Pagamento {
       valor_centavos,
       moeda,
       estado: EstadoPagamento.PENDENTE,
-      provedor: null,
-      provedor_pagamento_id: null,
       chave_idempotencia: chave_idempotencia.trim(),
-      url_pagamento: null,
       criado_em: criadoEmIso,
       atualizado_em: criadoEmIso,
       pago_em: null,
@@ -79,34 +74,10 @@ export class Pagamento {
   public get valor_centavos() { return this.props.valor_centavos; }
   public get moeda() { return this.props.moeda; }
   public get estado() { return this.props.estado; }
-  public get provedor() { return this.props.provedor; }
-  public get provedor_pagamento_id() { return this.props.provedor_pagamento_id; }
   public get chave_idempotencia() { return this.props.chave_idempotencia; }
-  public get url_pagamento() { return this.props.url_pagamento; }
   public get criado_em() { return this.props.criado_em; }
   public get atualizado_em() { return this.props.atualizado_em; }
   public get pago_em() { return this.props.pago_em; }
-
-  public associarCobranca(
-    provedor: string,
-    provedor_pagamento_id: string,
-    url_pagamento: string | null,
-    atualizadoEm: Date = new Date(),
-  ): void {
-    this.exigirEstado(EstadoPagamento.PENDENTE);
-    if (!provedor || !provedor.trim()) {
-      throw new PagamentoInvalidoError("Provedor de pagamento é obrigatório");
-    }
-    if (!provedor_pagamento_id || !provedor_pagamento_id.trim()) {
-      throw new PagamentoInvalidoError("ID do pagamento no provedor é obrigatório");
-    }
-    this.validarData(atualizadoEm);
-
-    this.props.provedor = provedor.trim();
-    this.props.provedor_pagamento_id = provedor_pagamento_id.trim();
-    this.props.url_pagamento = url_pagamento?.trim() || null;
-    this.props.atualizado_em = atualizadoEm.toISOString();
-  }
 
   public aprovar(pagoEm: Date = new Date()): void {
     this.exigirEstado(EstadoPagamento.PENDENTE);
@@ -118,27 +89,6 @@ export class Pagamento {
     this.props.estado = EstadoPagamento.APROVADO;
     this.props.pago_em = pagoEm.toISOString();
     this.props.atualizado_em = pagoEm.toISOString();
-  }
-
-  public recusar(atualizadoEm: Date = new Date()): void {
-    this.exigirEstado(EstadoPagamento.PENDENTE);
-    this.validarData(atualizadoEm);
-    this.props.estado = EstadoPagamento.RECUSADO;
-    this.props.atualizado_em = atualizadoEm.toISOString();
-  }
-
-  public cancelar(atualizadoEm: Date = new Date()): void {
-    this.exigirEstado(EstadoPagamento.PENDENTE);
-    this.validarData(atualizadoEm);
-    this.props.estado = EstadoPagamento.CANCELADO;
-    this.props.atualizado_em = atualizadoEm.toISOString();
-  }
-
-  public estornar(atualizadoEm: Date = new Date()): void {
-    this.exigirEstado(EstadoPagamento.APROVADO);
-    this.validarData(atualizadoEm);
-    this.props.estado = EstadoPagamento.ESTORNADO;
-    this.props.atualizado_em = atualizadoEm.toISOString();
   }
 
   private exigirEstado(estadoEsperado: EstadoPagamento): void {
