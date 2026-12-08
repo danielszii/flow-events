@@ -1,8 +1,5 @@
 import { CriarPagamentoError } from "../../erros/CriarPagamentoError";
-import {
-  CriarPagamentoInputDTO,
-  CriarPagamentoOutputDTO,
-} from "../../dto/inscricao/CriarPagamentoDTO";
+import { CriarPagamentoInputDTO, CriarPagamentoOutputDTO } from "../../dto/inscricao/CriarPagamentoDTO";
 import { EstadoInscricao } from "../../../dominio/entidades/Inscricao";
 import { Pagamento } from "../../../dominio/entidades/Pagamento";
 import { InscricaoRepositorio } from "../../../dominio/repositorios/InscricaoRepositorio";
@@ -17,7 +14,7 @@ export class CriarPagamento implements UseCase<CriarPagamentoInputDTO, CriarPaga
     private readonly loteRepositorio: LoteRepositorio,
     private readonly pagamentoRepositorio: PagamentoRepositorio,
     private readonly obterAgora: () => Date = () => new Date(),
-  ) {}
+  ) { }
 
   public async execute(input: CriarPagamentoInputDTO): Promise<CriarPagamentoOutputDTO> {
     if (typeof input.inscricao_id !== "string" || !input.inscricao_id.trim()) {

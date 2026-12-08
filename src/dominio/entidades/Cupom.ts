@@ -13,7 +13,7 @@ export type CupomProps = {
 }
 
 export class Cupom {
-  private constructor(private props: CupomProps) {}
+  private constructor(private props: CupomProps) { }
 
   public static create(
     evento_id: string,

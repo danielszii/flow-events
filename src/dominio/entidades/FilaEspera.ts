@@ -14,7 +14,7 @@ export type FilaEsperaProps = {
 }
 
 export class FilaEspera {
-  private constructor(private props: FilaEsperaProps) {}
+  private constructor(private props: FilaEsperaProps) { }
 
   public static create(
     usuario_id: string,

@@ -2,17 +2,14 @@ import { EventoRepositorio } from "../../../dominio/repositorios/EventoRepositor
 import { Subsessao } from "../../../dominio/entidades/Subsessao";
 import { SubsessaoRepositorio } from "../../../dominio/repositorios/SubsessaoRepositorio";
 import { EventoNaoEncontradoError } from "../../erros/EventoNaoEncontradoError";
-import {
-  CriarSubsessaoInputDTO,
-  CriarSubsessaoOutputDTO,
-} from "../../dto/evento/CriarSubsessaoDTO";
+import { CriarSubsessaoInputDTO, CriarSubsessaoOutputDTO } from "../../dto/evento/CriarSubsessaoDTO";
 import { UseCase } from "../UseCase";
 
 export class CriarSubsessao implements UseCase<CriarSubsessaoInputDTO, CriarSubsessaoOutputDTO> {
   constructor(
     private readonly eventoRepositorio: EventoRepositorio,
     private readonly subsessaoRepositorio: SubsessaoRepositorio,
-  ) {}
+  ) { }
 
   public async execute(input: CriarSubsessaoInputDTO): Promise<CriarSubsessaoOutputDTO> {
     if (typeof input.evento_id !== "string" || !input.evento_id.trim()) {

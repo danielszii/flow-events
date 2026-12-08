@@ -4,7 +4,7 @@ import { UseCase } from "../UseCase";
 import { EventoRepositorio } from "../../../dominio/repositorios/EventoRepositorio";
 
 export class PublicarEvento implements UseCase<PublicarEventoInputDTO, PublicarEventoOutputDTO> {
-  constructor(private readonly eventoRepositorio: EventoRepositorio) {}
+  constructor(private readonly eventoRepositorio: EventoRepositorio) { }
 
   public async execute(input: PublicarEventoInputDTO): Promise<PublicarEventoOutputDTO> {
     if (typeof input.id !== "string" || !input.id.trim()) {

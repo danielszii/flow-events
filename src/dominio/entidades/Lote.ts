@@ -12,7 +12,7 @@ export type LoteProps = {
 }
 
 export class Lote {
-  private constructor(private props: LoteProps) {}
+  private constructor(private props: LoteProps) { }
 
   public static create(
     evento_id: string,

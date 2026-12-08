@@ -1,7 +1,4 @@
-import {
-  ExpirarInscricoesInputDTO,
-  ExpirarInscricoesOutputDTO,
-} from "../../dto/inscricao/ExpirarInscricoesDTO";
+import { ExpirarInscricoesInputDTO, ExpirarInscricoesOutputDTO } from "../../dto/inscricao/ExpirarInscricoesDTO";
 import { InscricaoRepositorio } from "../../../dominio/repositorios/InscricaoRepositorio";
 import { EstadoInscricao } from "../../../dominio/entidades/Inscricao";
 import { InscricaoEstadoAlteradoError } from "../../../dominio/erros/InscricaoEstadoAlteradoError";

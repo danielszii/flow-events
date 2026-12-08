@@ -1,12 +1,6 @@
 import { EstadoInscricao } from "../../../dominio/entidades/Inscricao";
-import {
-  ParticipacaoSubsessao,
-  ParticipacaoSubsessaoProps,
-} from "../../../dominio/entidades/ParticipacaoSubsessao";
-import {
-  InscricaoSubsessaoResultado,
-  ParticipacaoSubsessaoRepositorio,
-} from "../../../dominio/repositorios/ParticipacaoSubsessaoRepositorio";
+import { ParticipacaoSubsessao, ParticipacaoSubsessaoProps } from "../../../dominio/entidades/ParticipacaoSubsessao";
+import { InscricaoSubsessaoResultado, ParticipacaoSubsessaoRepositorio } from "../../../dominio/repositorios/ParticipacaoSubsessaoRepositorio";
 import { conexaoPostgres } from "./PostgresConexao";
 
 type ParticipacaoSubsessaoRow = Omit<ParticipacaoSubsessaoProps, "inscrito_em"> & {

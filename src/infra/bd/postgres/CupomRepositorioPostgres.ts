@@ -1,8 +1,5 @@
 import { Cupom, CupomProps } from "../../../dominio/entidades/Cupom";
-import {
-  CupomRepositorio,
-  TipoReferenciaCupom,
-} from "../../../dominio/repositorios/CupomRepositorio";
+import { CupomRepositorio, TipoReferenciaCupom } from "../../../dominio/repositorios/CupomRepositorio";
 import { CupomDuplicadoError } from "../../../dominio/erros/CupomDuplicadoError";
 import { conexaoPostgres } from "./PostgresConexao";
 

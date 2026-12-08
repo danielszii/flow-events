@@ -4,14 +4,8 @@ import { FilaEsperaRepositorio } from "../../../dominio/repositorios/FilaEsperaR
 import { InscricaoRepositorio } from "../../../dominio/repositorios/InscricaoRepositorio";
 import { LoteRepositorio } from "../../../dominio/repositorios/LoteRepositorio";
 import { UsuarioRepositorio } from "../../../dominio/repositorios/UsuarioRepositorio";
-import {
-  IniciarPagamentoReservaInputDTO,
-  IniciarPagamentoReservaOutputDTO,
-} from "../../dto/inscricao/IniciarPagamentoReservaDTO";
-import {
-  PromoverFilaEsperaInputDTO,
-  PromoverFilaEsperaOutputDTO,
-} from "../../dto/inscricao/PromoverFilaEsperaDTO";
+import { IniciarPagamentoReservaInputDTO, IniciarPagamentoReservaOutputDTO } from "../../dto/inscricao/IniciarPagamentoReservaDTO";
+import { PromoverFilaEsperaInputDTO, PromoverFilaEsperaOutputDTO } from "../../dto/inscricao/PromoverFilaEsperaDTO";
 import { UseCase } from "../UseCase";
 
 export type PromotorFilaEspera = UseCase<PromoverFilaEsperaInputDTO, PromoverFilaEsperaOutputDTO>;
@@ -25,8 +19,8 @@ export class PromoverFilaEspera implements UseCase<PromoverFilaEsperaInputDTO, P
     private readonly eventoRepositorio: EventoRepositorio,
     private readonly pagamentoReserva: UseCase<IniciarPagamentoReservaInputDTO, IniciarPagamentoReservaOutputDTO>,
     private readonly obterAgora: () => Date = () => new Date(),
-    private readonly aoFalharPagamento: (id: string, erro: unknown) => void = () => {},
-  ) {}
+    private readonly aoFalharPagamento: (id: string, erro: unknown) => void = () => { },
+  ) { }
 
   public async execute(input: PromoverFilaEsperaInputDTO): Promise<PromoverFilaEsperaOutputDTO> {
     if (typeof input.lote_id !== "string" || !input.lote_id.trim()) {

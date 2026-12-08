@@ -34,7 +34,7 @@ export type PrecoInscricao = {
 const DURACAO_RESERVA_MS = 10 * 60 * 1000;
 
 export class Inscricao {
-  private constructor(private props: InscricaoProps) {}
+  private constructor(private props: InscricaoProps) { }
 
   public static create(
     usuario_id: string,

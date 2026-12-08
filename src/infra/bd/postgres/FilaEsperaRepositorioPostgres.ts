@@ -4,12 +4,7 @@ import { FilaEsperaRepositorio } from "../../../dominio/repositorios/FilaEsperaR
 import { conexaoPostgres } from "./PostgresConexao";
 import { Inscricao, PrecoInscricao } from "../../../dominio/entidades/Inscricao";
 import { Usuario } from "../../../dominio/entidades/Usuario";
-import {
-  PromocaoAtomicaInput,
-  PromocaoAtomicaResultado,
-  ReservaAtomicaInput,
-  ReservaAtomicaResultado,
-} from "../../../dominio/repositorios/FilaEsperaRepositorio";
+import { PromocaoAtomicaInput, PromocaoAtomicaResultado, ReservaAtomicaInput, ReservaAtomicaResultado } from "../../../dominio/repositorios/FilaEsperaRepositorio";
 
 type FilaEsperaRow = {
   id: string;

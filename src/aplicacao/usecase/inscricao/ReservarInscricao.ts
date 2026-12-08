@@ -6,10 +6,7 @@ import { FilaEsperaRepositorio } from "../../../dominio/repositorios/FilaEsperaR
 import { LoteRepositorio } from "../../../dominio/repositorios/LoteRepositorio";
 import { UsuarioRepositorio } from "../../../dominio/repositorios/UsuarioRepositorio";
 import { ReservaInscricaoError } from "../../erros/ReservaInscricaoError";
-import {
-  ReservarInscricaoInputDTO,
-  ReservarInscricaoOutputDTO,
-} from "../../dto/inscricao/ReservarInscricaoDTO";
+import { ReservarInscricaoInputDTO, ReservarInscricaoOutputDTO } from "../../dto/inscricao/ReservarInscricaoDTO";
 import { UseCase } from "../UseCase";
 import { CupomRepositorio } from "../../../dominio/repositorios/CupomRepositorio";
 import { PrecoInscricao } from "../../../dominio/entidades/Inscricao";

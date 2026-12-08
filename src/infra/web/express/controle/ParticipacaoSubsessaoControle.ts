@@ -10,7 +10,7 @@ const inscreverParticipanteSchema = z.object({
 export class ParticipacaoSubsessaoControle {
   constructor(
     private readonly inscreverParticipante: InscreverParticipanteSubsessao,
-  ) {}
+  ) { }
 
   public async inscrever(req: Request, res: Response): Promise<void> {
     const eventoId = req.params.eventoId;

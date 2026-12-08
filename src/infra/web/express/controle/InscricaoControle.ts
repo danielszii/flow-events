@@ -5,10 +5,7 @@ import { ReservaInscricaoError } from "../../../../aplicacao/erros/ReservaInscri
 import { CancelarInscricao } from "../../../../aplicacao/usecase/inscricao/CancelarInscricao";
 import { InscricaoNaoEncontradaError } from "../../../../aplicacao/erros/InscricaoNaoEncontradaError";
 import { InscricaoInvalidaError } from "../../../../dominio/erros/InscricaoInvalidaError";
-import {
-  IniciarPagamentoReservaInputDTO,
-  IniciarPagamentoReservaOutputDTO,
-} from "../../../../aplicacao/dto/inscricao/IniciarPagamentoReservaDTO";
+import { IniciarPagamentoReservaInputDTO, IniciarPagamentoReservaOutputDTO } from "../../../../aplicacao/dto/inscricao/IniciarPagamentoReservaDTO";
 import { UseCase } from "../../../../aplicacao/usecase/UseCase";
 import { CriarPagamentoError } from "../../../../aplicacao/erros/CriarPagamentoError";
 
@@ -28,7 +25,7 @@ export class InscricaoControle {
     private readonly reservarInscricao: ReservarInscricao,
     private readonly cancelarInscricao: CancelarInscricao,
     private readonly pagamentoReserva: UseCase<IniciarPagamentoReservaInputDTO, IniciarPagamentoReservaOutputDTO>,
-  ) {}
+  ) { }
 
   public async reservar(req: Request, res: Response): Promise<void> {
     const { eventoId, loteId } = req.params;

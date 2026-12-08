@@ -18,7 +18,7 @@ export type SubsessaoProps = {
 }
 
 export class Subsessao {
-  private constructor(private props: SubsessaoProps) {}
+  private constructor(private props: SubsessaoProps) { }
 
   public static create(
     evento_id: string,

@@ -11,11 +11,11 @@ export class PagamentoControle {
   constructor(
     private readonly consultarPagamentoStatus: ConsultarPagamentoStatus,
     private readonly confirmarPagamentoManual?: ConfirmarPagamentoManual,
-  ) {}
+  ) { }
 
   public async confirmarManual(req: Request, res: Response): Promise<void> {
     if (!this.confirmarPagamentoManual) {
-      res.sendStatus(404);
+      res.status(404).json({ error: "A confirmação manual está desabilitada neste ambiente." });
       return;
     }
     const id = req.params.id;

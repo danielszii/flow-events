@@ -2,17 +2,11 @@ import { Cupom } from "../../../dominio/entidades/Cupom";
 import { EventoRepositorio } from "../../../dominio/repositorios/EventoRepositorio";
 import { CupomRepositorio } from "../../../dominio/repositorios/CupomRepositorio";
 import { EventoNaoEncontradoError } from "../../erros/EventoNaoEncontradoError";
-import {
-  CriarCupomInputDTO,
-  CriarCupomOutputDTO,
-} from "../../dto/evento/CriarCupomDTO";
+import { CriarCupomInputDTO, CriarCupomOutputDTO } from "../../dto/evento/CriarCupomDTO";
 import { UseCase } from "../UseCase";
 
 export class CriarCupom implements UseCase<CriarCupomInputDTO, CriarCupomOutputDTO> {
-  constructor(
-    private readonly eventoRepositorio: EventoRepositorio,
-    private readonly cupomRepositorio: CupomRepositorio,
-  ) {}
+  constructor(private readonly eventoRepositorio: EventoRepositorio, private readonly cupomRepositorio: CupomRepositorio) { }
 
   public async execute(input: CriarCupomInputDTO): Promise<CriarCupomOutputDTO> {
     if (typeof input.evento_id !== "string" || !input.evento_id.trim()) {

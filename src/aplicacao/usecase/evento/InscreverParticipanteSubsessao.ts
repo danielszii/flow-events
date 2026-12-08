@@ -1,24 +1,17 @@
 import { ParticipacaoSubsessao } from "../../../dominio/entidades/ParticipacaoSubsessao";
 import { ParticipacaoSubsessaoRepositorio } from "../../../dominio/repositorios/ParticipacaoSubsessaoRepositorio";
 import { ParticipacaoSubsessaoError } from "../../erros/ParticipacaoSubsessaoError";
-import {
-  InscreverParticipanteSubsessaoInputDTO,
-  InscreverParticipanteSubsessaoOutputDTO,
-} from "../../dto/evento/InscreverParticipanteSubsessaoDTO";
+import { InscreverParticipanteSubsessaoInputDTO, InscreverParticipanteSubsessaoOutputDTO } from "../../dto/evento/InscreverParticipanteSubsessaoDTO";
 import { UseCase } from "../UseCase";
 
-export class InscreverParticipanteSubsessao implements UseCase<
-  InscreverParticipanteSubsessaoInputDTO,
-  InscreverParticipanteSubsessaoOutputDTO
-> {
+export class InscreverParticipanteSubsessao implements UseCase<InscreverParticipanteSubsessaoInputDTO, InscreverParticipanteSubsessaoOutputDTO> {
   constructor(
     private readonly participacaoRepositorio: ParticipacaoSubsessaoRepositorio,
     private readonly obterAgora: () => Date = () => new Date(),
-  ) {}
+  ) { }
 
   public async execute(
-    input: InscreverParticipanteSubsessaoInputDTO,
-  ): Promise<InscreverParticipanteSubsessaoOutputDTO> {
+    input: InscreverParticipanteSubsessaoInputDTO): Promise<InscreverParticipanteSubsessaoOutputDTO> {
     const usuarioId = this.validarId(input.usuario_id, "ID do participante");
     const eventoId = this.validarId(input.evento_id, "ID do evento");
     const subsessaoId = this.validarId(input.subsessao_id, "ID da subsessão");

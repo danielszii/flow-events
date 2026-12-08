@@ -12,7 +12,7 @@ export class CredenciamentoControle {
     private readonly obterQrCode: ObterQrCodeInscricao,
     private readonly registrarPresenca: RegistrarPresenca,
     private readonly obterCertificado: ObterDadosCertificado,
-  ) {}
+  ) { }
 
   public async qrCode(req: Request, res: Response): Promise<void> {
     const id = req.params.id;

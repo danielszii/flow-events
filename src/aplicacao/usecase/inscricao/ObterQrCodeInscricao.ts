@@ -4,7 +4,7 @@ import { InscricaoNaoEncontradaError } from "../../erros/InscricaoNaoEncontradaE
 import { UseCase } from "../UseCase";
 
 export class ObterQrCodeInscricao implements UseCase<InscricaoIdDTO, QrCodeDTO> {
-  constructor(private readonly inscricoes: InscricaoRepositorio) {}
+  constructor(private readonly inscricoes: InscricaoRepositorio) { }
 
   public async execute(input: InscricaoIdDTO): Promise<QrCodeDTO> {
     const inscricao = await this.inscricoes.buscarPorId(input.inscricao_id);

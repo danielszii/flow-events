@@ -12,7 +12,7 @@ export class ConfirmarPagamentoManual implements UseCase<ConfirmarPagamentoManua
     private readonly pagamentoRepositorio: PagamentoRepositorio,
     private readonly inscricaoRepositorio: InscricaoRepositorio,
     private readonly obterAgora: () => Date = () => new Date(),
-  ) {}
+  ) { }
 
   public async execute(input: ConfirmarPagamentoManualInputDTO): Promise<ConfirmarPagamentoManualOutputDTO> {
     const pagamento = await this.pagamentoRepositorio.buscarPorId(input.pagamento_id);

@@ -5,10 +5,7 @@ import { CriarPagamentoInputDTO, CriarPagamentoOutputDTO } from "../../dto/inscr
 import { ConfirmarInscricaoInputDTO, ConfirmarInscricaoOutputDTO } from "../../dto/inscricao/ConfirmarInscricaoDTO";
 import { InscricaoRepositorio } from "../../../dominio/repositorios/InscricaoRepositorio";
 import { LoteRepositorio } from "../../../dominio/repositorios/LoteRepositorio";
-import {
-  IniciarPagamentoReservaInputDTO,
-  IniciarPagamentoReservaOutputDTO,
-} from "../../dto/inscricao/IniciarPagamentoReservaDTO";
+import { IniciarPagamentoReservaInputDTO, IniciarPagamentoReservaOutputDTO } from "../../dto/inscricao/IniciarPagamentoReservaDTO";
 import { UseCase } from "../UseCase";
 
 export class IniciarPagamentoReserva implements UseCase<IniciarPagamentoReservaInputDTO, IniciarPagamentoReservaOutputDTO> {
@@ -17,7 +14,7 @@ export class IniciarPagamentoReserva implements UseCase<IniciarPagamentoReservaI
     private readonly loteRepositorio: LoteRepositorio,
     private readonly criarPagamento: UseCase<CriarPagamentoInputDTO, CriarPagamentoOutputDTO>,
     private readonly confirmarInscricao: UseCase<ConfirmarInscricaoInputDTO, ConfirmarInscricaoOutputDTO>,
-  ) {}
+  ) { }
 
   public async execute(
     input: IniciarPagamentoReservaInputDTO,

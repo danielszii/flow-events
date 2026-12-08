@@ -14,7 +14,7 @@ const criarSubsessaoSchema = z.object({
 });
 
 export class SubsessaoControle {
-  constructor(private readonly criarSubsessao: CriarSubsessao) {}
+  constructor(private readonly criarSubsessao: CriarSubsessao) { }
 
   public async criar(req: Request, res: Response): Promise<void> {
     const eventoId = req.params.eventoId;

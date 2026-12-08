@@ -14,7 +14,7 @@ const criarCupomSchema = z.object({
 });
 
 export class CupomControle {
-  constructor(private readonly criarCupom: CriarCupom) {}
+  constructor(private readonly criarCupom: CriarCupom) { }
 
   public async criar(req: Request, res: Response): Promise<void> {
     const eventoId = req.params.eventoId;

@@ -1,21 +1,13 @@
-import {
-  ConsultarPagamentoStatusInputDTO,
-  ConsultarPagamentoStatusOutputDTO,
-} from "../../dto/inscricao/ConsultarPagamentoStatusDTO";
+import { ConsultarPagamentoStatusInputDTO, ConsultarPagamentoStatusOutputDTO } from "../../dto/inscricao/ConsultarPagamentoStatusDTO";
 import { PagamentoNaoEncontradoError } from "../../erros/PagamentoNaoEncontradoError";
 import { EstadoPagamento } from "../../../dominio/entidades/Pagamento";
 import { PagamentoRepositorio } from "../../../dominio/repositorios/PagamentoRepositorio";
 import { UseCase } from "../UseCase";
 
-export class ConsultarPagamentoStatus implements UseCase<
-  ConsultarPagamentoStatusInputDTO,
-  ConsultarPagamentoStatusOutputDTO
-> {
-  constructor(private readonly pagamentoRepositorio: PagamentoRepositorio) {}
+export class ConsultarPagamentoStatus implements UseCase<ConsultarPagamentoStatusInputDTO, ConsultarPagamentoStatusOutputDTO> {
+  constructor(private readonly pagamentoRepositorio: PagamentoRepositorio) { }
 
-  public async execute(
-    input: ConsultarPagamentoStatusInputDTO,
-  ): Promise<ConsultarPagamentoStatusOutputDTO> {
+  public async execute(input: ConsultarPagamentoStatusInputDTO): Promise<ConsultarPagamentoStatusOutputDTO> {
     if (typeof input.pagamento_id !== "string" || !input.pagamento_id.trim()) {
       throw new Error("ID do pagamento é obrigatório");
     }

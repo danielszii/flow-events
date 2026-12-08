@@ -22,7 +22,7 @@ export type PagamentoProps = {
 }
 
 export class Pagamento {
-  private constructor(private props: PagamentoProps) {}
+  private constructor(private props: PagamentoProps) { }
 
   public static create(
     inscricao_id: string,

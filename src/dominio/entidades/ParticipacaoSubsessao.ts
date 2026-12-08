@@ -9,7 +9,7 @@ export type ParticipacaoSubsessaoProps = {
 }
 
 export class ParticipacaoSubsessao {
-  private constructor(private readonly props: ParticipacaoSubsessaoProps) {}
+  private constructor(private readonly props: ParticipacaoSubsessaoProps) { }
 
   public static create(
     usuario_id: string,

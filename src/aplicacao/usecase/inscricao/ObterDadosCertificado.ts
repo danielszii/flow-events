@@ -10,7 +10,7 @@ export class ObterDadosCertificado implements UseCase<InscricaoIdDTO, Certificad
     private readonly inscricoes: InscricaoRepositorio,
     private readonly usuarios: UsuarioRepositorio,
     private readonly eventos: EventoRepositorio,
-  ) {}
+  ) { }
 
   public async execute(input: InscricaoIdDTO): Promise<CertificadoDTO> {
     const inscricao = await this.inscricoes.buscarPorId(input.inscricao_id);
